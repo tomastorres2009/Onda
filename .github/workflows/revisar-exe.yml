@@ -1,0 +1,20 @@
+# Pasa PrepararOnda.exe por el antivirus de Windows, con las firmas del día.
+name: Revisar PrepararOnda con el antivirus
+on:
+  workflow_dispatch:
+permissions: { contents: read }
+jobs:
+  revisar:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - shell: pwsh
+        run: |
+          Get-MpComputerStatus | fl AMServiceEnabled,AntivirusEnabled,RealTimeProtectionEnabled,AntivirusSignatureVersion,AntivirusSignatureLastUpdated
+          $m = "$env:ProgramFiles\Windows Defender\MpCmdRun.exe"
+          & $m -SignatureUpdate | Select-Object -Last 3
+          curl.exe -sSL -o PrepararOnda.exe https://github.com/${{ github.repository }}/raw/main/descargas/PrepararOnda.exe
+          Get-FileHash PrepararOnda.exe | fl
+          & $m -Scan -ScanType 3 -File "$pwd\PrepararOnda.exe" -DisableRemediation; Write-Host "RESULTADO $LASTEXITCODE (0 limpio, 2 detectado)"
+          Get-MpThreatDetection | fl ThreatID,Resources; Get-MpThreat | fl ThreatName,SeverityID,CategoryID
+          exit 0
