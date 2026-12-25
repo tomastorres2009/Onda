@@ -8,7 +8,7 @@ Sistema operativo de Tomás Torres para la PC, con la manera de usar de Windows 
 
 ## Instalar en la PC
 
-1. Descarga la imagen: [onda-0.16-iso](https://github.com/tomastorres2009/prueva/actions/runs/51854019464/artifacts/17876942819) (7,08 GB). Pide entrar a GitHub y el enlace vence el 8 de enero de 2027. No la descomprimas.
+1. Descarga la imagen: [onda-0.16-iso](https://github.com/tomastorres2009/Onda/actions/runs/51862925123/artifacts/17878344558) (7,08 GB). Pide entrar a GitHub y el enlace vence el 25 de marzo de 2027. No la descomprimas.
 2. Descarga [PrepararOnda.exe](descargas/PrepararOnda.exe) y ábrelo en Windows. Instala con USB o directo desde el disco, sin borrar Windows.
 3. Antes de empezar, guarda tus archivos importantes y ten a mano la clave de recuperación de BitLocker.
 
