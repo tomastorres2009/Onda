@@ -1,0 +1,2 @@
+# Onda
+Distro linux 
