@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Mi celular
+Comment=Su pantalla, su cámara y su micrófono, en la PC
+Exec=onda-ajustes celular
+Icon=smartphone
+Categories=Utility;

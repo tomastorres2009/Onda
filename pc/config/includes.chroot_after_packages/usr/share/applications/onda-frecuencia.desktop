@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Frecuencia
+GenericName=Mensajes y llamadas
+Comment=Chat, notas de voz y llamadas
+Exec=frecuencia --ozone-platform=x11 %U
+Icon=frecuencia
+StartupWMClass=frecuencia
+Categories=Network;InstantMessaging;
+Keywords=chat;mensajes;llamadas;

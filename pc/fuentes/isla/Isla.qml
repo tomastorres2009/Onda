@@ -1,0 +1,378 @@
+import QtQuick
+import QtQuick.Shapes
+import QtQuick.Effects
+
+Item {
+    id: raiz
+    property bool abierta: false
+    property string aviso: ""          // texto breve que toma la isla unos segundos
+    property color avisoColor: "#8be0a4"
+    property int resta: 0              // segundos del temporizador
+    property date ahora: new Date()
+
+    readonly property bool conMusica: medios.suena && gustos.musica
+    property bool jugando: false
+    property bool detras: true   // hay una ventana detras; hasta que KWin avise, se supone que si
+    readonly property bool mostrada: gustos.visible && (!jugando || hablando || subs.vive || (alerta !== null && alerta.tipo === "peligro"))
+    onMostradaChanged: ventana.mostrar(mostrada)
+    readonly property real k: abierta ? 1 : gustos.escala      // tamaño elegido en Ajustes; abierta mide siempre igual
+    readonly property bool conRepisa: repisa.llega || repisa.sale || repisaAbierta
+    property bool repisaAbierta: false
+    readonly property string estado: hablando ? (esparki.fase === "piensa" ? "piensa" : "esparki") : conRepisa ? "repisa" : abierta ? "abierta" : alerta ? "alerta" : mensaje ? "mensaje" : une ? "enlace" : aviso !== "" ? "aviso" : subs.t !== "" ? "subtitulos" : resta > 0 ? "tiempo" : repisa.n > 0 ? "guarda" : conMusica ? "musica" : "quieta"
+
+    readonly property bool hablando: esparki.fase !== "nada"
+    onHablandoChanged: if (hablando) abierta = false
+    // Subtitulos en vivo: la isla se estira con lo que suena y se recoge cuando hay silencio.
+    QtObject { id: subs; property bool vive: false; property string t: ""; property bool nota: false; property bool ancha: false; onViveChanged: ventana.encima(vive)
+        function pon(json) { let d; try { d = JSON.parse(json) } catch (e) { return }
+            if (d.vive !== undefined) vive = d.vive
+            if (!d.t) { t = ""; callaS.stop(); return }
+            let x = d.t; if (x.length > 128) x = "… " + x.slice(-124).replace(/^\S*\s/, "")       // de lo largo se ve el final, que es lo que se esta diciendo
+            nota = !!d.nota; ancha = x.length > 44 || ancha && !nuevo; nuevo = !!d.ya; t = x; callaS.interval = d.nota ? 2500 : 5000; callaS.restart() }
+        property bool nuevo: true }
+    Timer { id: callaS; onTriggered: { subs.t = ""; subs.ancha = false; subs.nuevo = true } }
+    // Alertas: de a una, y las de peligro pasan primero.
+    property var alerta: null
+    property var cola: []
+    function sumaAlerta(tipo, titulo, texto, boton, orden) {
+        const a = { tipo: tipo, titulo: titulo, texto: texto, boton: boton, orden: orden }
+        if (alerta && alerta.titulo === titulo && alerta.texto === texto) return
+        cola = tipo === "peligro" ? [a].concat(cola) : cola.concat([a]).slice(0, 6)
+        if (!alerta) sigue(); else if (tipo === "peligro" && alerta.tipo !== "peligro") sigue()
+    }
+    function sigue() { alerta = cola.length ? cola[0] : null; cola = cola.slice(1); if (alerta) { quitaAlerta.interval = alerta.tipo === "peligro" ? 12000 : 5500; quitaAlerta.restart() } }
+    Timer { id: quitaAlerta; onTriggered: if (encima.hovered) restart(); else raiz.sigue() }
+    Connections { target: alertas
+        function onLlega(t, a, b, c, d) { raiz.sumaAlerta(t, a, b, c, d) }
+        function onTiempo(m) { cuenta.pon(m) }
+        function onSubtitulo(json) { subs.pon(json) }
+        function onRepisa(l) { if (!l.length) { repisa.cosas = []; raiz.repisaAbierta = false } else { repisa.suma(l, ""); cierraR.entro = false; raiz.repisaAbierta = true; muestraR.restart() } }
+        function onJuego(si) { raiz.jugando = si }
+        function onDetras(si) { raiz.detras = si } }
+
+    // Un mensaje que se puede contestar: se ve unos segundos, y con «Contestar» se queda hasta enviarlo.
+    property var mensaje: null
+    property var esperan: []
+    property bool escribiendo: false
+    onEscribiendoChanged: { ventana.teclea(escribiendo); if (escribiendo) { quitaM.stop(); escribe.text = ""; escribe.forceActiveFocus() } else quitaM.restart() }
+    onEstadoChanged: if (estado !== "mensaje" && escribiendo) escribiendo = false
+    Binding { target: alertas; property: "acepta"; value: gustos.mensajes && raiz.mostrada && !raiz.jugando }
+    function llegaMensaje(d) {
+        if (mensaje && mensaje.id === d.id) { mensaje = d; if (!escribiendo) quitaM.restart(); return }   // sigue la misma conversacion
+        if (mensaje && escribiendo || esperan.length) { esperan = esperan.filter(x => x.id !== d.id).concat([d]).slice(-6); return }
+        mensaje = d; quitaM.restart()
+    }
+    function otroMensaje() { escribiendo = false; mensaje = esperan.length ? esperan[0] : null; esperan = esperan.slice(1); if (mensaje) quitaM.restart() }
+    function envia() { const t = escribe.text.trim(); if (!t || !mensaje) return; alertas.responde(mensaje.id, t); otroMensaje() }
+    Timer { id: quitaM; interval: 9000; onTriggered: if (encima.hovered) restart(); else if (!raiz.escribiendo) raiz.otroMensaje() }
+    Connections { target: alertas
+        function onMensaje(d) { raiz.llegaMensaje(d) }
+        function onQuitalo(id) { raiz.esperan = raiz.esperan.filter(x => x.id != id); if (raiz.mensaje && raiz.mensaje.id == id) raiz.otroMensaje() }
+        function onContestado(si) { raiz.avisar(si ? "Enviado" : "Ya no se puede contestar", si ? "#8be0a4" : "#ffb3a6") } }
+
+    // Algo se conecto: { tipo: bt | red | carga, ... }. Se muestra unos segundos y se guarda solo.
+    property var une: null
+    function muestra(d, ms) { une = d; quitaUne.interval = ms; quitaUne.restart(); capaU.entra() }
+    Timer { id: quitaUne; onTriggered: if (encima.hovered && raiz.estado === "enlace") restart(); else raiz.une = null }
+    Connections { target: enlaces; function onEnlace(d) {
+        if (d.tipo === "red" && d.fase === "fuera" && raiz.une && raiz.une.nombre !== d.nombre) return   // ya se esta uniendo a otra
+        // Los aparatos con modelo propio salen en su tarjeta; jugando, solo la isla.
+        if (d.tipo === "bt" && !d.si) aparato.suelta(d.nombre)
+        if (d.tipo === "bt" && d.si && gustos.tarjeta && !raiz.jugando && aparato.muestra(d)) return
+        raiz.muestra(d, d.tipo === "red" && d.fase === "va" ? 25000 : d.tipo === "bt" && d.si ? 4600 : 3200) } }
+
+    function reloj(s) { return Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0") }
+    function avisar(t, c) { aviso = t; avisoColor = c; quitaAviso.restart() }
+
+    Timer { id: quitaAviso; interval: 3600; onTriggered: raiz.aviso = "" }
+    Timer { running: raiz.abierta || raiz.estado === "quieta"; interval: 1000; repeat: true; triggeredOnStart: true; onTriggered: raiz.ahora = new Date() }
+    Timer {
+        property double fin: 0
+        id: cuenta; interval: 250; repeat: true
+        onTriggered: {
+            raiz.resta = Math.max(0, Math.ceil((fin - Date.now()) / 1000))
+            if (raiz.resta === 0) { stop(); raiz.sumaAlerta("reloj", "Se acabó el tiempo", "", "", "") }
+        }
+        function pon(min) { fin = Date.now() + min * 60000; raiz.resta = Math.ceil(min * 60); restart() }
+    }
+    Connections {
+        target: energia
+        function onConectada(si) {
+            if (!gustos.bateria) return
+            raiz.muestra({ tipo: "carga", si: si, carga: energia.carga }, si ? 3600 : 2600)
+        }
+    }
+
+    Connections {
+        target: energia
+        function onPoca(critica) { raiz.sumaAlerta(critica ? "peligro" : "cuidado", critica ? "Conecta el cargador ya" : "Queda poca batería", energia.carga + " por ciento", "", "") }
+    }
+
+    component Letra: Text {
+        color: "#fdf0ea"; font.family: "Onest"; font.pixelSize: 14; font.weight: Font.Medium
+        elide: Text.ElideRight; renderType: Text.NativeRendering
+    }
+    component Onda: Item {
+        id: o; property bool viva: false; property real alto: 14
+        implicitWidth: 18; implicitHeight: alto
+        Row {
+            anchors.centerIn: parent; spacing: 2.5
+            Repeater {
+                model: [0.45, 1, 0.65, 0.85]
+                Rectangle {
+                    required property real modelData; required property int index
+                    width: 2.6; radius: 1.3; color: "#ff7a5c"; anchors.verticalCenter: parent.verticalCenter
+                    height: o.alto * (o.viva ? modelData : 0.28)
+                    Behavior on height { enabled: !o.viva; NumberAnimation { duration: 260 } }
+                    SequentialAnimation on height {
+                        running: o.viva; loops: Animation.Infinite
+                        NumberAnimation { to: o.alto * 0.25; duration: 280 + index * 70; easing.type: Easing.InOutSine }
+                        NumberAnimation { to: o.alto * modelData; duration: 300 + index * 50; easing.type: Easing.InOutSine }
+                    }
+                }
+            }
+        }
+    }
+    // La esfera de Esparki: respira cuando oye y gira despacio cuando piensa.
+    component Esfera: Item {
+        id: e; property real lado: 104; property real voz: 0; property bool gira: false
+        width: lado; height: lado
+        Rectangle { anchors.centerIn: parent; width: e.lado * (1.1 + e.voz * 0.3); height: width; radius: width / 2; color: "#ff6a4a"; opacity: 0.16 + e.voz * 0.2; Behavior on width { NumberAnimation { duration: 90 } } }
+        Image { id: bola; anchors.fill: parent; source: "file:///usr/share/icons/Onda/scalable/apps/onda-esparki.svg"; sourceSize: Qt.size(260, 260); smooth: true
+            RotationAnimation on rotation { running: e.gira; from: 0; to: 360; duration: 2600; loops: Animation.Infinite; onRunningChanged: if (!running) bola.rotation = 0 } }
+    }
+    component Dibujo: Shape { // simbolo de linea dentro de una loseta de color
+        property string traza; width: 24; height: 24; preferredRendererType: Shape.CurveRenderer
+        ShapePath { strokeColor: "#ffffff"; strokeWidth: 2; fillColor: "transparent"; capStyle: ShapePath.RoundCap; joinStyle: ShapePath.RoundJoin; PathSvg { path: traza } }
+    }
+    component Caratula: Rectangle {
+        property alias fuente: img.source; property real lado: 22
+        width: lado; height: lado; radius: lado * 0.26; color: "#d9432f"
+        Letra { anchors.centerIn: parent; text: "♪"; visible: img.status !== Image.Ready; font.pixelSize: parent.lado * 0.55 }
+        Image {
+            id: img; anchors.fill: parent; asynchronous: true; fillMode: Image.PreserveAspectCrop; sourceSize: Qt.size(160, 160)
+            layer.enabled: true
+            layer.effect: MultiEffect { maskEnabled: true; maskSource: molde; maskThresholdMin: 0.5; maskSpreadAtMin: 1 }
+        }
+        Rectangle { id: molde; anchors.fill: parent; radius: parent.radius; visible: false; layer.enabled: true }
+    }
+    component Boton: Rectangle {
+        id: b; property string dice; property string letrero: ""; property bool fuerte: false; signal toque()
+        implicitWidth: Math.max(height, t.implicitWidth + 24); height: 36; radius: height / 2
+        color: fuerte ? "#e2503a" : raton.containsMouse ? "#3cffffff" : "#22ffffff"
+        scale: raton.pressed ? 0.92 : 1
+        Behavior on color { ColorAnimation { duration: 140 } }
+        Behavior on scale { SpringAnimation { spring: 5; damping: 0.32 } }
+        Accessible.role: Accessible.Button; Accessible.name: dice; Accessible.onPressAction: toque()
+        Letra { id: t; anchors.centerIn: parent; text: b.letrero !== "" ? b.letrero : b.dice }
+        MouseArea { id: raton; anchors.fill: parent; hoverEnabled: true; onClicked: b.toque() }
+    }
+    component Flecha: Shape {
+        property int tipo: 0   // 0 atras, 1 seguir, 2 pausa, 3 adelante
+        width: 18; height: 18; preferredRendererType: Shape.CurveRenderer
+        ShapePath {
+            strokeWidth: -1; fillColor: "#fdf0ea"
+            PathSvg { path: ["M15 3v12L6.5 9zM3.5 3h2v12h-2z", "M5 2.6v12.8L15.5 9z", "M4 3h3.6v12H4zM10.4 3H14v12h-3.6z", "M3 3v12l8.5-6zM12.5 3h2v12h-2z"][tipo] }
+        }
+    }
+
+    // Se cierra sola al sacar el raton: fuera de la pildora los toques son de las otras ventanas.
+    Timer { interval: 700; running: raiz.abierta && !encima.hovered && entro; onTriggered: { raiz.abierta = false } property bool entro: false; id: cierra }
+
+    DropArea { x: pil.x - 26; y: 0; width: pil.width + 52; height: pil.y + pil.height + 8; enabled: !raiz.hablando
+        onEntered: d => { if (repisa.sale) return; if (!d.hasUrls && !d.hasText) { d.accepted = false; return } raiz.abierta = false; repisa.llega = true }
+        onExited: repisa.llega = false
+        onDropped: d => { repisa.llega = false; if (repisa.sale) return; d.accept(Qt.CopyAction); repisa.suma(d.urls, d.hasText ? d.text : ""); cierraR.entro = false; raiz.repisaAbierta = true; muestraR.restart() } }
+    Rectangle {
+        id: pil
+        readonly property var medidas: ({ quieta: [gustos.reposo === "fecha" ? 156 : gustos.reposo === "hora" ? 124 : 62, 38], musica: [288, 40], tiempo: [128, 38], enlace: [Math.min(430, 158 + Math.max(unT.implicitWidth, unX.implicitWidth)), 68], aviso: [Math.min(320, avisoT.implicitWidth + 60), 40], abierta: [440, panel.implicitHeight + 32],
+            mensaje: [430, raiz.escribiendo ? Math.min(meX.implicitHeight, 72) + 104 : 64],
+            alerta: [Math.min(430, Math.max(250, 78 + Math.max(alT.implicitWidth, alX.implicitWidth) + (raiz.alerta && raiz.alerta.boton ? 82 : 0))), 60], piensa: [Math.min(400, 74 + piT.implicitWidth + 50), 44], esparki: [500, hablaCol.implicitHeight + 36], repisa: [460, 160], subtitulos: [subs.nota ? suT.implicitWidth + 60 : subs.ancha ? 700 : 400, Math.max(42, suT.height + 22)], guarda: [118 + Math.min(3, repisa.n) * 11 + (repisa.n > 9 ? 8 : 0), 42] })[raiz.estado]
+        anchors.horizontalCenter: parent.horizontalCenter
+        y: raiz.abierta ? 8 : 12
+        readonly property bool grande: ["abierta", "esparki", "alerta", "mensaje", "enlace", "repisa", "subtitulos"].indexOf(raiz.estado) >= 0
+        width: medidas[0] * (grande ? 1 : raiz.k); height: medidas[1] * (grande ? 1 : raiz.k); radius: Math.min(height / 2, 34)
+        color: raiz.estado === "alerta" && raiz.alerta && raiz.alerta.tipo === "peligro" ? (cristal ? "#99901a20" : "#ff7a1a20") : cristal ? (raiz.detras || gustos.claro ? "#80341240" : "#1fffffff") : raiz.jugando && gustos.vidrio ? "#c02a1634" : "#ff2a1634"
+        // Sobre el fondo, el vidrio claro de los widgets; sobre una ventana (o con fondos claros), el de las ventanas. Jugando se apaga el desenfoque y sin vidrio va solida: transparente sin desenfoque no se lee.
+        readonly property bool cristal: gustos.vidrio && !raiz.jugando
+        border.width: 1; border.color: "#59ffffff"
+        clip: true
+        Behavior on width { SpringAnimation { spring: 4.2; damping: 0.34; epsilon: 0.4 } }
+        Behavior on height { SpringAnimation { spring: 4.2; damping: 0.36; epsilon: 0.4 } }
+        Behavior on y { NumberAnimation { duration: 220; easing.type: Easing.OutCubic } }
+        Behavior on color { ColorAnimation { duration: 220 } }
+        onWidthChanged: avisaForma(); onHeightChanged: avisaForma(); onXChanged: avisaForma(); onYChanged: avisaForma()
+        Component.onCompleted: avisaForma()
+        function avisaForma() { ventana.forma(x, y, width, height, radius) }
+
+        HoverHandler { id: encima; onHoveredChanged: if (hovered) { cierra.entro = true; cierraR.entro = true } }
+        MouseArea { anchors.fill: parent; onClicked: { if (raiz.hablando) { if (esparki.fase !== "pregunta" && esparki.fase !== "piensa") esparki.escucha(); return }
+            if (raiz.estado === "alerta") { raiz.sigue(); return }
+            if (raiz.estado === "mensaje") { if (raiz.escribiendo) escribe.forceActiveFocus(); else if (raiz.mensaje.contesta) raiz.escribiendo = true; else raiz.otroMensaje(); return }
+            if (raiz.estado === "enlace") { raiz.une = null; return }
+            if (raiz.estado === "guarda") { cierraR.entro = encima.hovered; raiz.repisaAbierta = true; return }
+            if (raiz.estado === "repisa") return
+            cierra.entro = encima.hovered; raiz.abierta = !raiz.abierta } }
+
+        // --- la repisa: lo que se suelta sobre la isla se queda ahi hasta llevarlo a otra ventana ---
+        Repisa { id: repisa; anchors.fill: parent; ve: raiz.estado === "repisa"; visible: opacity > 0.01; opacity: raiz.estado === "repisa" || raiz.estado === "guarda" ? 1 : 0; Behavior on opacity { NumberAnimation { duration: 180 } } onListo: if (!n) raiz.repisaAbierta = false }
+        Timer { id: muestraR; interval: 2200; onTriggered: if (!encima.hovered) raiz.repisaAbierta = false; else cierraR.entro = true }
+        Timer { id: cierraR; property bool entro: false; interval: 900; running: raiz.repisaAbierta && !encima.hovered && entro && !repisa.sale && !repisa.llega; onTriggered: raiz.repisaAbierta = false }
+
+        // --- pildora cerrada ---
+        component Capa: Item {
+            property string de
+            anchors.fill: parent; opacity: raiz.estado === de ? 1 : 0; visible: opacity > 0.01
+            scale: raiz.estado === de ? 1 : 0.86
+            Behavior on opacity { NumberAnimation { duration: 170 } }
+            Behavior on scale { NumberAnimation { duration: 220; easing.type: Easing.OutBack } }
+        }
+        Capa {
+            de: "quieta"
+            Row { anchors.centerIn: parent; spacing: 9
+                Onda { visible: !esparki.espera; anchors.verticalCenter: parent.verticalCenter; alto: 12 }
+                // Apagada y esperando: la esfera chiquita y tenue.
+                Image { visible: esparki.espera; readonly property bool sola: gustos.reposo === "nada"; width: sola ? 22 : 18; height: width; anchors.verticalCenter: parent.verticalCenter; source: "file:///usr/share/icons/Onda/scalable/apps/onda-esparki.svg"; sourceSize: Qt.size(66, 66); opacity: sola ? 0.95 : 0.8; Accessible.name: "Esparki espera que la llames" }
+                Letra { visible: gustos.reposo !== "nada"; text: gustos.reposo === "hora" ? raiz.ahora.toLocaleString(Qt.locale(), gustos.h24 ? "HH:mm" : "h:mm ap").split(/\s/)[0] : raiz.ahora.toLocaleString(Qt.locale(), "ddd d MMM").replace(/\./g, "") } }
+        }
+        Capa {
+            de: "musica"
+            Caratula { x: 6; anchors.verticalCenter: parent.verticalCenter; lado: 28; fuente: medios.caratula }
+            Letra { anchors { left: parent.left; leftMargin: 44; right: parent.right; rightMargin: 48; verticalCenter: parent.verticalCenter } text: medios.titulo }
+            Onda { anchors { right: parent.right; rightMargin: 16; verticalCenter: parent.verticalCenter } alto: 19; viva: raiz.estado === "musica" }
+        }
+        Capa {
+            de: "tiempo"
+            Row { anchors.centerIn: parent; spacing: 8
+                Rectangle { width: 8; height: 8; radius: 4; color: "#ffd166"; anchors.verticalCenter: parent.verticalCenter }
+                Letra { text: raiz.reloj(raiz.resta); font.features: ({ "tnum": 1 }); font.pixelSize: 14 } }
+        }
+        Capa {
+            de: "aviso"
+            Row { anchors.centerIn: parent; spacing: 9
+                Rectangle { width: 9; height: 9; radius: 4.5; color: raiz.avisoColor; anchors.verticalCenter: parent.verticalCenter }
+                Letra { id: avisoT; text: raiz.aviso } }
+        }
+
+        Capa {
+            de: "subtitulos"
+            Letra { id: suT; property string ult: ""; Binding on ult { when: subs.t !== ""; value: subs.t; restoreMode: Binding.RestoreNone }
+                anchors.centerIn: parent; width: subs.nota ? implicitWidth : (subs.ancha ? 700 : 400) - 44; horizontalAlignment: Text.AlignHCenter; wrapMode: subs.nota ? Text.NoWrap : Text.Wrap; maximumLineCount: 2; text: ult; font.pixelSize: subs.nota ? 14 : 18; font.weight: Font.DemiBold; Accessible.role: Accessible.StaticText; Accessible.name: text }
+        }
+        Capa { id: capaU
+            de: "enlace"
+            property real va: 0; property real t: 0; property real salto: 1
+            readonly property var u: raiz.une || ({}); property var ult: ({}); onUChanged: if (raiz.une) ult = u
+            readonly property bool espera: ult.tipo === "red" && ult.fase === "va"; readonly property bool sale: ult.tipo === "bt" && !ult.si || ult.fase === "fuera" || ult.tipo === "carga" && !ult.si
+            readonly property int carga: ult.carga === undefined ? -1 : ult.carga
+            function entra() { llena.restart(); if (!espera) brinca.restart() }
+            NumberAnimation { id: llena; target: capaU; property: "va"; from: 0; to: 1; duration: 1100; easing.type: Easing.OutCubic }
+            NumberAnimation { id: brinca; target: capaU; property: "salto"; from: 0.55; to: 1; duration: 520; easing.type: Easing.OutBack; easing.overshoot: 2.2 }
+            NumberAnimation on t { running: raiz.estado === "enlace"; from: 0; to: 1; duration: 1300; loops: Animation.Infinite }
+            Item { id: unL; x: 14; width: 44; height: 44; anchors.verticalCenter: parent.verticalCenter
+                Repeater { model: 2; Rectangle { required property int index; readonly property real k: (capaU.t + index / 2) % 1; anchors.centerIn: parent; width: 44; height: 44; radius: 22; color: "transparent"; border.width: 1.6; border.color: "#ffffff"; scale: 1 + k * 0.5; opacity: capaU.espera || !capaU.sale && capaU.va < 1 ? (1 - k) * 0.6 : 0 } }
+                Rectangle { anchors.fill: parent; radius: 22; scale: capaU.salto; border.width: 1; border.color: "#73ffffff"; color: capaU.sale ? "#50506a" : capaU.ult.tipo === "carga" ? "#1f9d63" : capaU.ult.tipo === "red" ? "#2f73c4" : "#6b45a8"
+                    // El wifi se prende arco por arco mientras conecta.
+                    Repeater { model: capaU.ult.tipo === "red" && capaU.ult.clase === "802-11-wireless" ? ["M12 17.600v.1", "M8.700 14.200a4.700 4.700 0 0 1 6.600 0", "M5.700 11a9 9 0 0 1 12.600 0"] : []
+                        Dibujo { required property string modelData; required property int index; anchors.centerIn: parent; anchors.verticalCenterOffset: -2; scale: 1.15; traza: modelData; opacity: capaU.espera ? (Math.floor(capaU.t * 4) % 4 > index ? 1 : 0.28) : 1; Behavior on opacity { NumberAnimation { duration: 150 } } } }
+                    Dibujo { visible: !(capaU.ult.tipo === "red" && capaU.ult.clase === "802-11-wireless"); anchors.centerIn: parent; scale: 1.08
+                        traza: capaU.ult.tipo === "carga" ? "M13 3L6 13.500h5L10.500 21 18 10h-5.500z" : capaU.ult.tipo === "red" ? "M4 6h16v9H4zM9 20h6M12 15v5" : /phone$/.test(capaU.ult.icono || "") && !/head/.test(capaU.ult.icono) ? "M8 3h8v18H8zM11 18h2" : /audio/.test(capaU.ult.icono || "") ? "M4.500 15v-3a7.500 7.500 0 0 1 15 0v3M4.500 14h3v6h-3zM16.500 14h3v6h-3z" : /gaming/.test(capaU.ult.icono || "") ? "M7 8h10a4 4 0 0 1 3.900 5l-1 4a2 2 0 0 1-3.500.800L14.500 15h-5l-1.900 2.800a2 2 0 0 1-3.500-.800l-1-4A4 4 0 0 1 7 8zM8 10.500v2.500M6.700 11.800h2.600" : /keyboard/.test(capaU.ult.icono || "") ? "M3 7h18v10H3zM7 11v.1M12 11v.1M17 11v.1M8 14h8" : /mouse|tablet/.test(capaU.ult.icono || "") ? "M12 3a5 5 0 0 1 5 5v8a5 5 0 0 1-10 0V8a5 5 0 0 1 5-5zM12 7v3" : "M7 8l10 8-5 4V4l5 4-10 8" } } }
+            Column { anchors { left: unL.right; leftMargin: 13; right: unR.visible ? unR.left : parent.right; rightMargin: 14; verticalCenter: parent.verticalCenter } spacing: 1
+                Letra { id: unT; width: Math.min(implicitWidth, parent.width); font.pixelSize: 16; font.weight: Font.DemiBold; text: capaU.ult.tipo === "carga" ? (capaU.ult.si ? "Cargando" : "Con batería") : capaU.ult.nombre || "" }
+                Letra { id: unX; width: Math.min(implicitWidth, parent.width); font.pixelSize: 13; color: "#ecdce4"; text: capaU.ult.tipo === "carga" ? "Batería " + capaU.carga + " %" : capaU.espera ? "Conectando…" : capaU.sale ? "Desconectado" : capaU.ult.tipo === "red" ? "Ya tienes internet" : "Conectado" } }
+            // Anillo de bateria que se llena, o el visto bueno.
+            Item { id: unR; visible: capaU.carga >= 0 || !capaU.sale && !capaU.espera; width: 42; height: 42; anchors { right: parent.right; rightMargin: 14; verticalCenter: parent.verticalCenter }
+                Shape { anchors.fill: parent; visible: capaU.carga >= 0; preferredRendererType: Shape.CurveRenderer
+                    ShapePath { strokeColor: "#33ffffff"; strokeWidth: 4; fillColor: "transparent"; PathAngleArc { centerX: 21; centerY: 21; radiusX: 18; radiusY: 18; startAngle: 0; sweepAngle: 360 } }
+                    ShapePath { strokeColor: capaU.carga <= 20 ? "#ff7b6b" : "#6fe39a"; strokeWidth: 4; fillColor: "transparent"; capStyle: ShapePath.RoundCap; PathAngleArc { centerX: 21; centerY: 21; radiusX: 18; radiusY: 18; startAngle: -90; sweepAngle: 3.6 * Math.max(1, capaU.carga) * capaU.va } } }
+                Letra { visible: capaU.carga >= 0; anchors.centerIn: parent; text: Math.round(capaU.carga * capaU.va); font.pixelSize: 13; font.weight: Font.DemiBold; font.features: ({ "tnum": 1 }) }
+                Rectangle { visible: capaU.carga < 0; anchors.centerIn: parent; width: 32; height: 32; radius: 16; color: "#2fae7d"; scale: capaU.salto; Dibujo { anchors.centerIn: parent; scale: 0.82; traza: "M5 12.500l4.500 4.500L19 7" } } }
+        }
+        Capa {
+            de: "alerta"
+            Rectangle { id: alL; x: 12; width: 38; height: 38; radius: 12; anchors.verticalCenter: parent.verticalCenter
+                color: ({ peligro: "#e2402c", cuidado: "#d08a16", bien: "#1f8a66", reloj: "#6b45a8" })[raiz.alerta ? raiz.alerta.tipo : ""] || "#2f73c4"
+                Dibujo { anchors.centerIn: parent; scale: 0.9
+                    traza: ({ peligro: "M12 3l8 3v6c0 5-4 8-8 9-4-1-8-4-8-9V6zM12 8v5M12 16v.1", cuidado: "M12 4l9.500 16h-19zM12 10v4M12 17v.1", bien: "M5 12.500l4.500 4.500L19 7", reloj: "M12 7v5l3.500 2M12 3.500a8.500 8.500 0 1 0 .01 0" })[raiz.alerta ? raiz.alerta.tipo : ""] || "M12 11v6M12 7.500v.1M12 3.500a8.500 8.500 0 1 0 .01 0" }
+                SequentialAnimation on scale { running: raiz.estado === "alerta" && raiz.alerta !== null && raiz.alerta.tipo === "peligro"; loops: 4; NumberAnimation { to: 1.12; duration: 220 } NumberAnimation { to: 1; duration: 260 } } }
+            Column { anchors { left: alL.right; leftMargin: 12; right: alB.visible ? alB.left : parent.right; rightMargin: 14; verticalCenter: parent.verticalCenter } spacing: 1
+                Letra { id: alT; width: Math.min(implicitWidth, parent.width); text: raiz.alerta ? raiz.alerta.titulo : ""; font.weight: Font.DemiBold; font.pixelSize: 15 }
+                Letra { id: alX; width: Math.min(implicitWidth, parent.width); visible: text !== ""; text: raiz.alerta ? raiz.alerta.texto : ""; font.pixelSize: 13; color: "#ecdce4" } }
+            Boton { id: alB; visible: raiz.alerta !== null && raiz.alerta.boton !== ""; anchors { right: parent.right; rightMargin: 12; verticalCenter: parent.verticalCenter } dice: raiz.alerta ? raiz.alerta.boton : ""; onToque: { alertas.abre(raiz.alerta.orden); raiz.sigue() } }
+        }
+        Capa {
+            id: capaM; de: "mensaje"
+            Image { id: meI; x: 12; y: 13; width: 38; height: 38; sourceSize: Qt.size(76, 76); source: !raiz.mensaje ? "" : /^\//.test(raiz.mensaje.icono) ? "file://" + raiz.mensaje.icono : "image://icono/" + (raiz.mensaje.icono || "dialog-messages") }
+            Column { id: meC; y: raiz.escribiendo ? 12 : (64 - height) / 2; spacing: 1; anchors { left: parent.left; leftMargin: 62; right: parent.right; rightMargin: meB.visible ? meB.width + 24 : 18 }
+                Letra { width: parent.width; text: raiz.mensaje ? raiz.mensaje.titulo || raiz.mensaje.app : ""; font.weight: Font.DemiBold; font.pixelSize: 15 }
+                Letra { id: meX; width: parent.width; height: raiz.escribiendo ? Math.min(implicitHeight, 72) : implicitHeight; text: raiz.mensaje ? raiz.mensaje.texto : ""; textFormat: Text.PlainText; font.pixelSize: 13; color: "#ecdce4"; wrapMode: Text.Wrap; maximumLineCount: raiz.escribiendo ? 4 : 1; clip: true } }
+            Boton { id: meB; visible: !raiz.escribiendo && raiz.mensaje !== null && !!raiz.mensaje.contesta; y: 14; anchors { right: parent.right; rightMargin: 12 } dice: "Contestar"; onToque: raiz.escribiendo = true }
+            Rectangle { visible: raiz.escribiendo; anchors { left: parent.left; leftMargin: 14; right: meE.left; rightMargin: 8; bottom: parent.bottom; bottomMargin: 14 } height: 38; radius: 19; color: "#2affffff"; border.width: 1; border.color: escribe.activeFocus ? "#80ffffff" : "#40ffffff"; clip: true
+                TextInput { id: escribe; anchors { fill: parent; leftMargin: 16; rightMargin: 16 } verticalAlignment: TextInput.AlignVCenter; color: "#fdf0ea"; selectionColor: "#e2503a"; font.family: "Onest"; font.pixelSize: 14; maximumLength: 2000; selectByMouse: true; Accessible.name: "Tu respuesta"
+                    onAccepted: raiz.envia(); Keys.onEscapePressed: raiz.otroMensaje() }
+                Letra { visible: escribe.text === ""; x: 16; anchors.verticalCenter: parent.verticalCenter; text: raiz.mensaje && raiz.mensaje.pista || "Escribe tu respuesta"; opacity: 0.8 } }
+            Boton { id: meE; visible: raiz.escribiendo; fuerte: true; height: 38; anchors { right: parent.right; rightMargin: 14; bottom: parent.bottom; bottomMargin: 14 } dice: "Enviar"; enabled: escribe.text.trim() !== ""; opacity: enabled ? 1 : 0.55; onToque: raiz.envia() }
+        }
+        Capa {
+            de: "piensa"
+            Esfera { id: piE; x: 9; lado: 28; gira: raiz.estado === "piensa"; anchors.verticalCenter: parent.verticalCenter }
+            Letra { id: piT; anchors { left: piE.right; leftMargin: 11; right: parent.right; rightMargin: 46; verticalCenter: parent.verticalCenter } text: esparki.texto || "Pensando" }
+            Onda { anchors { right: parent.right; rightMargin: 17; verticalCenter: parent.verticalCenter } alto: 16; viva: raiz.estado === "piensa" }
+        }
+        // --- Esparki: oye, contesta o pide permiso ---
+        Item {
+            id: capaE; anchors.fill: parent; opacity: raiz.estado === "esparki" ? 1 : 0; visible: opacity > 0.01
+            Behavior on opacity { NumberAnimation { duration: 200 } }
+            property var barras: Array(33).fill(0)
+            Connections { target: esparki; function onNivel(n) { const b = capaE.barras.slice(0, 16); b.unshift(n); const m = b.slice(0, 17); capaE.barras = m.slice(1).reverse().concat(m) } }
+            Column {
+                id: hablaCol; anchors.horizontalCenter: parent.horizontalCenter; y: 18; width: 452; spacing: 12
+                Esfera { lado: esparki.fase === "oye" ? 104 : 64; anchors.horizontalCenter: parent.horizontalCenter; voz: esparki.fase === "oye" ? Math.min(1, capaE.barras[16] || 0) : 0; Behavior on lado { NumberAnimation { duration: 240; easing.type: Easing.OutCubic } } }
+                Row { visible: esparki.fase === "oye"; anchors.horizontalCenter: parent.horizontalCenter; height: 38; spacing: 5
+                    Repeater { model: 33
+                        Rectangle { required property int index; width: 4; radius: 2; color: "#ffffff"; anchors.verticalCenter: parent.verticalCenter; opacity: 1 - Math.abs(index - 16) / 26
+                            height: 4 + 34 * Math.min(1, (capaE.barras[index] || 0) * (0.7 + 0.5 * Math.abs(Math.sin(index * 1.7)))); Behavior on height { NumberAnimation { duration: 80 } } } } }
+                Letra { width: parent.width; horizontalAlignment: Text.AlignHCenter; wrapMode: Text.Wrap; maximumLineCount: 5; elide: Text.ElideRight; font.pixelSize: esparki.texto.length > 90 ? 16 : 19; font.weight: Font.DemiBold; visible: text !== ""; text: esparki.texto || (esparki.fase === "oye" ? "Te escucho" : "") }
+                Letra { visible: esparki.fase === "oye"; anchors.horizontalCenter: parent.horizontalCenter; font.pixelSize: 13; color: "#ecdce4"; text: "Toca la isla para cancelar" }
+                Row { visible: esparki.fase === "pregunta"; spacing: 10; anchors.horizontalCenter: parent.horizontalCenter
+                    Boton { dice: "Cancelar"; onToque: esparki.confirma(false) }
+                    Boton { dice: "Sí, hazlo"; fuerte: true; onToque: esparki.confirma(true) } }
+            }
+        }
+
+        // --- abierta ---
+        Column {
+            id: panel
+            anchors.horizontalCenter: parent.horizontalCenter; y: 16; width: 408; spacing: 14
+            opacity: raiz.abierta ? 1 : 0; visible: opacity > 0.01
+            Behavior on opacity { NumberAnimation { duration: raiz.abierta ? 260 : 110 } }
+            Item { width: parent.width; height: 40
+                Letra { text: raiz.ahora.toLocaleString(Qt.locale(), gustos.h24 ? "HH:mm" : "h:mm ap").split(/\s/)[0]; font.pixelSize: 34; font.weight: Font.DemiBold; anchors.verticalCenter: parent.verticalCenter }
+                Letra { anchors { right: parent.right; verticalCenter: parent.verticalCenter } horizontalAlignment: Text.AlignRight; color: "#d8c4cf"
+                    text: raiz.ahora.toLocaleString(Qt.locale(), "dddd d 'de' MMMM") + (energia.hay ? "\nBatería " + energia.carga + " %" + (energia.enchufada ? ", cargando" : "") : "") } }
+            Item { width: parent.width; height: 60; visible: medios.hay
+                Caratula { id: gr; lado: 60; fuente: medios.caratula }
+                Column { anchors { left: gr.right; leftMargin: 12; right: ctl.left; rightMargin: 10; verticalCenter: parent.verticalCenter } spacing: 3
+                    Letra { width: parent.width; text: medios.titulo; font.pixelSize: 15; font.weight: Font.DemiBold }
+                    Letra { width: parent.width; text: medios.artista; color: "#d8c4cf" } }
+                Row { id: ctl; anchors { right: parent.right; verticalCenter: parent.verticalCenter } spacing: 6
+                    Boton { dice: "Anterior"; letrero: " "; width: 36; anchors.verticalCenter: parent.verticalCenter; onToque: medios.orden("Previous"); Flecha { anchors.centerIn: parent; tipo: 0 } }
+                    Boton { dice: medios.suena ? "Pausar" : "Reproducir"; letrero: " "; width: 44; height: 44; anchors.verticalCenter: parent.verticalCenter; fuerte: true; onToque: medios.orden("PlayPause"); Flecha { anchors.centerIn: parent; tipo: medios.suena ? 2 : 1 } }
+                    Boton { dice: "Siguiente"; letrero: " "; width: 36; anchors.verticalCenter: parent.verticalCenter; onToque: medios.orden("Next"); Flecha { anchors.centerIn: parent; tipo: 3 } } } }
+            Row { spacing: 8
+                Boton { dice: "Hablar con Esparki"; letrero: " "; width: 260; Esfera { x: 6; lado: 24; anchors.verticalCenter: parent.verticalCenter } Letra { x: 40; text: "Hablar con Esparki"; anchors.verticalCenter: parent.verticalCenter } onToque: { raiz.abierta = false; esparki.escucha() } }
+                Boton { dice: "Captura"; onToque: { raiz.abierta = false; alertas.abre("spectacle -r") } } }
+            Boton { visible: subs.vive; width: 408; dice: "Quitar los subtítulos"; onToque: { raiz.abierta = false; alertas.abre("subtitulos") } }
+            Row { spacing: 8; visible: energia.modos.length > 0
+                Letra { text: "Modo"; color: "#d8c4cf"; width: 64; anchors.verticalCenter: parent.verticalCenter }
+                Repeater { model: energia.modos
+                    Boton { required property string modelData; fuerte: energia.modo === modelData; onToque: energia.ponerModo(modelData)
+                        dice: ({ "power-saver": "Silencio", "balanced": "Equilibrado", "performance": "Turbo" })[modelData] || modelData } } }
+            Row { spacing: 8
+                Letra { text: "Tiempo"; color: "#d8c4cf"; width: 64; anchors.verticalCenter: parent.verticalCenter }
+                Repeater { model: [5, 10, 25, 45]
+                    Boton { required property int modelData; dice: modelData + " min"; onToque: { cuenta.pon(modelData); raiz.abierta = false } } }
+                Boton { visible: raiz.resta > 0; dice: "Parar"; fuerte: true; onToque: { cuenta.stop(); raiz.resta = 0 } } }
+        }
+    }
+}

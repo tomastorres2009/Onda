@@ -1,0 +1,3 @@
+#!/bin/sh
+# Que partes de la PC andan, en la terminal. La misma revision esta en Bienvenida, Mi equipo.
+exec /usr/bin/python3 -I /usr/lib/onda/revisa.py texto

@@ -1,0 +1,52 @@
+import QtQuick
+import QtQuick.Layouts
+Hoja {
+    id: h
+    property var panel: ({}); property string distribucion: ""
+    Component.onCompleted: { panel = sis.tactil(); const l = String(sis.lee("kxkbrc", "Layout", "LayoutList", "")); const m = sis.archivo("/etc/default/keyboard").match(/XKBLAYOUT="?([a-z,]+)/); distribucion = (l || (m ? m[1] : "latam")).split(",")[0] }
+    function pon(k, v) { const p = Object.assign({}, panel); p[k] = v; panel = p; sis.ponTactil(p.ruta, k, v) }
+    component Atajo: Fila { id: a; property string teclas
+        Rectangle { implicitWidth: tt.implicitWidth + 20; implicitHeight: 28; radius: 9; color: "#33ffffff"; border.width: 1; border.color: "#59ffffff"; Letra { id: tt; anchors.centerIn: parent; text: a.teclas; font.pixelSize: 13; font.weight: Font.DemiBold } } }
+    izquierda: Tarjeta { titulo: "Atajos"
+        Atajo { dice: "Abrir el cajón"; teclas: "Windows" }
+        Atajo { dice: "Buscar"; teclas: "Alt + Espacio" }
+        Atajo { dice: "Bloquear"; teclas: "Windows + L" }
+        Atajo { dice: "Capturar un pedazo"; teclas: "Windows + Shift + S" }
+        Atajo { dice: "Pegar algo que copiaste antes"; teclas: "Windows + V" }
+        Atajo { dice: "Recoger texto de la pantalla"; teclas: "Windows + Shift + T" }
+        Atajo { dice: "Archivos"; teclas: "Windows + E" }
+        Atajo { dice: "Tareas: ver y cerrar apps"; teclas: "Ctrl + Shift + Esc" }
+        Atajo { dice: "Ver todas las ventanas"; teclas: "Windows + W" }
+        Atajo { dice: "Repartir las ventanas"; teclas: "Windows + Alt + 0" }
+        Atajo { dice: "Dividir en dos, tres o cuatro"; teclas: "Windows + Alt + 1 a 5" }
+        Atajo { dice: "Ventana con una mano"; teclas: "Windows + Z" }
+        Atajo { dice: "Ventana flotante pequeña"; teclas: "Windows + Shift + P" }
+        Atajo { dice: "Leer en voz alta lo marcado"; teclas: "Windows + Shift + L" }
+        Atajo { dice: "Dictar en cualquier caja"; teclas: "Windows + Shift + H" }
+        Atajo { dice: "Subtítulos en vivo"; teclas: "Windows + Ctrl + L" }
+        Atajo { dice: "Cambiar de ventana"; teclas: "Alt + Tab" }
+        Fila { dice: "Cambiar o crear atajos"; flecha: true; onToque: ventana.abreKde("kcm_keys") } }
+    derecha: [
+        Tarjeta { titulo: "División de pantalla"
+            FilaSi { dice: "Repartir ventanas al arrastrar"; abajo: "Lleva una ventana hacia arriba y suéltala en un cuadro"; puesto: String(sis.lee("kwinrc", "Plugins", "onda-divisionEnabled", true)) === "true"; onCambia: v => { sis.pon("kwinrc", "Plugins", "onda-divisionEnabled", v); sis.kwin() } } },
+        Tarjeta { titulo: "Ventanas"
+            FilaSi { dice: "Recordar el lugar de cada programa"; abajo: "Abre donde lo dejaste, y del mismo tamaño"; puesto: String(sis.lee("kwinrc", "Script-onda-lugar", "Recuerda", true)) === "true"; onCambia: v => { sis.pon("kwinrc", "Script-onda-lugar", "Recuerda", v); sis.kwin() } } },
+        Tarjeta { titulo: "Ventana con una mano"
+            FilaMenu { dice: "Esquina para jalar"; property string cual: String(sis.lee("kwinrc", "Script-onda-mano", "Mano", "derecha")); elegida: cual; opciones: [{ id: "derecha", dice: "Derecha" }, { id: "izquierda", dice: "Izquierda" }]
+                onElige: v => { cual = v; sis.pon("kwinrc", "Script-onda-mano", "Mano", v); sis.kwin() } }
+            Letra { Layout.fillWidth: true; Layout.bottomMargin: 12; wrapMode: Text.Wrap; font.pixelSize: 13; opacity: 0.94; text: "Jala la esquina para agrandar o achicar. Déjala apretada para mover la ventana, y empújala al borde para guardarla en una burbuja. Doble toque: vuelve a como estaba." } },
+        Tarjeta { titulo: "Panel táctil"
+            Letra { visible: !h.panel.ruta; Layout.fillWidth: true; Layout.bottomMargin: 12; text: "No veo un panel táctil en esta PC"; font.pixelSize: 14; opacity: 0.94 }
+            FilaSi { visible: !!h.panel.ruta; dice: "Tocar para hacer clic"; puesto: !!h.panel.tapToClick; onCambia: v => h.pon("tapToClick", v) }
+            Fila { visible: !!h.panel.ruta; dice: "Velocidad"; Deslizador { dice: "Velocidad del panel"; valor: (Number(h.panel.pointerAcceleration || 0) + 1) / 2; onSuelta: v => h.pon("pointerAcceleration", v * 2 - 1) } }
+            FilaSi { visible: !!h.panel.ruta; dice: "Desplazar al revés"; abajo: "Como en el celular"; puesto: !!h.panel.naturalScroll; onCambia: v => h.pon("naturalScroll", v) }
+            FilaSi { visible: !!h.panel.ruta; dice: "Apagar mientras escribes"; puesto: !!h.panel.disableWhileTyping; onCambia: v => h.pon("disableWhileTyping", v) }
+            Fila { dice: "Gestos con tres y cuatro dedos"; flecha: true; onToque: ventana.pagina = "gestos" }
+            Fila { dice: "Ratón"; flecha: true; onToque: ventana.abreKde("kcm_mouse") } },
+        Tarjeta { titulo: "Teclado"
+            FilaMenu { dice: "Distribución"; elegida: h.distribucion; opciones: [{ id: "latam", dice: "Español latino" }, { id: "es", dice: "Español de España" }, { id: "us", dice: "Inglés de Estados Unidos" }]
+                onElige: v => { h.distribucion = v; sis.pon("kxkbrc", "Layout", "Use", true); sis.pon("kxkbrc", "Layout", "LayoutList", v); sis.pon("kxkbrc", "Layout", "VariantList", ""); sis.senal("/Layouts", "org.kde.keyboard", "reloadConfig") } }
+            Fila { dice: "Idioma y región"; flecha: true; onToque: ventana.pagina = "fecha" }
+            Fila { dice: "Más opciones del teclado"; flecha: true; onToque: ventana.abreKde("kcm_keyboard") } }
+    ]
+}

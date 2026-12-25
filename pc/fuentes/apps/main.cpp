@@ -1,0 +1,315 @@
+// Base de las apps de Onda (Ajustes, Defensa...). La interfaz esta en QML; aca solo se lee y se escribe en el sistema.
+// APP_ID y APP_RAIZ los pone CMake: un programa por app, con el mismo motor.
+#include <KConfig>
+#include <KConfigGroup>
+#include <KWindowSystem>
+#include <QClipboard>
+#include <QDBusConnection>
+#include <QDBusInterface>
+#include <QDBusMessage>
+#include <QDBusPendingCallWatcher>
+#include <QDBusReply>
+#include <QDBusVariant>
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QFileSystemWatcher>
+#include <QIcon>
+#include <QGuiApplication>
+#include <QJSValue>
+#include <QMimeData>
+#include <QPointer>
+#include <QProcess>
+#include <QQmlApplicationEngine>
+#include <QQmlContext>
+#include <QQuickImageProvider>
+#include <QQuickWindow>
+#include <QStandardPaths>
+#include <QStorageInfo>
+#include <QStyleHints>
+#include <QThreadPool>
+#include <QUrl>
+#include <sys/xattr.h>
+
+#include "mpris.h"
+
+using namespace Qt::StringLiterals;
+
+class Sistema : public QObject
+{
+    Q_OBJECT
+public:
+    using QObject::QObject;
+
+    // Configuracion de KDE: respeta lo que venga de fabrica en /etc/xdg y escribe solo en la carpeta del usuario.
+    Q_INVOKABLE QVariant lee(const QString &archivo, const QString &grupo, const QString &clave, const QVariant &defecto) const
+    {
+        KConfig c(archivo, archivo.startsWith(u'/') ? KConfig::SimpleConfig : KConfig::NoGlobals);
+        const KConfigGroup g = camino(c, grupo);
+        return g.hasKey(clave) ? QVariant(g.readEntry(clave, QString())) : defecto;
+    }
+    Q_INVOKABLE void pon(const QString &archivo, const QString &grupo, const QString &clave, const QVariant &valor) const
+    {
+        KConfig c(archivo, KConfig::NoGlobals);
+        camino(c, grupo).writeEntry(clave, valor, KConfig::Notify);
+        c.sync();
+    }
+    // Orden de consola sin bloquear la ventana. Solo recibe textos fijos del programa, nunca algo escrito por la persona.
+    Q_INVOKABLE void corre(const QString &orden, const QJSValue &listo = {})
+    {
+        auto *p = new QProcess(this);
+        connect(p, &QProcess::finished, this, [p, listo](int salida, QProcess::ExitStatus) mutable {
+            if (listo.isCallable()) listo.call({QString::fromUtf8(p->readAllStandardOutput()).trimmed(), salida});
+            p->deleteLater();
+        });
+        connect(p, &QProcess::errorOccurred, p, [p](QProcess::ProcessError e) { if (e == QProcess::FailedToStart) p->deleteLater(); });
+        p->start(u"/bin/sh"_s, {u"-c"_s, orden});
+    }
+    // Un programa con sus datos por separado: sirve para rutas y textos de la persona, porque no pasa por la consola.
+    Q_INVOKABLE void ejecuta(const QStringList &que, const QJSValue &listo = {})
+    {
+        auto *p = new QProcess(this);
+        connect(p, &QProcess::finished, this, [p, listo](int salida, QProcess::ExitStatus) mutable {
+            if (listo.isCallable()) listo.call({QString::fromUtf8(p->readAllStandardOutput()).trimmed(), salida});
+            p->deleteLater();
+        });
+        connect(p, &QProcess::errorOccurred, p, [p](QProcess::ProcessError e) { if (e == QProcess::FailedToStart) p->deleteLater(); });
+        p->setStandardInputFile(QProcess::nullDevice());
+        p->start(que.first(), que.mid(1));
+    }
+    // Lo que hay en una carpeta. Se lee aparte: un disco lento o de red no congela la ventana.
+    Q_INVOKABLE void carpeta(const QString &ruta, bool ocultos, const QJSValue &listo)
+    {
+        QPointer<Sistema> yo(this);
+        QThreadPool::globalInstance()->start([yo, ruta, ocultos, listo] {
+            QVariantList v; const QDir d(ruta); const bool hay = d.exists(), lee = QFileInfo(ruta).isReadable() && QFileInfo(ruta).isExecutable();
+            if (hay && lee)
+                for (const QFileInfo &f : d.entryInfoList(QDir::AllEntries | QDir::NoDotAndDotDot | QDir::System | (ocultos ? QDir::Hidden : QDir::Filter(0)), QDir::Name | QDir::IgnoreCase | QDir::LocaleAware)) {
+                    if (f.fileName().startsWith(u".onda-parte-")) continue;     // una copia a medias
+                    char q[64]; const auto n = getxattr(QFile::encodeName(f.filePath()).constData(), "user.xdg.tags", q, sizeof q);
+                    v << QVariantMap{{u"n"_s, f.fileName()}, {u"r"_s, f.filePath()}, {u"d"_s, f.isDir()}, {u"t"_s, f.isDir() ? 0 : double(f.size())}, {u"c"_s, double(f.lastModified().toSecsSinceEpoch())}, {u"o"_s, f.isHidden()}, {u"e"_s, f.isSymLink()}, {u"q"_s, n > 0 ? QString::fromUtf8(q, n).section(u',', 0, 0) : QString()}};
+                }
+            const QString mal = !hay ? u"Esa carpeta ya no está"_s : !lee ? u"No tienes permiso para ver esta carpeta"_s : QString();
+            const bool escribe = QFileInfo(ruta).isWritable();
+            QMetaObject::invokeMethod(qApp, [yo, v, mal, escribe, listo]() mutable { if (yo && listo.isCallable()) { auto *e = qjsEngine(yo); listo.call({e ? e->toScriptValue(v) : QJSValue(), mal, escribe}); } }, Qt::QueuedConnection);
+        });
+    }
+    Q_INVOKABLE void vigila(const QStringList &rutas)
+    {
+        if (!ojo) { ojo = new QFileSystemWatcher(this); connect(ojo, &QFileSystemWatcher::directoryChanged, this, &Sistema::cambio); }
+        if (const auto v = ojo->directories(); !v.isEmpty()) ojo->removePaths(v);
+        for (const QString &r : rutas) if (QFileInfo(r).isDir()) ojo->addPath(r);
+    }
+    Q_INVOKABLE bool mismoDisco(const QString &a, const QString &b) const { return QStorageInfo(QFileInfo(a).path()).device() == QStorageInfo(b).device(); }
+    Q_INVOKABLE QVariantMap disco(const QString &r) const { const QStorageInfo s(r); return {{u"libre"_s, double(s.bytesAvailable())}, {u"total"_s, double(s.bytesTotal())}}; }
+    // Copiar y cortar se entienden con las demas apps (KDE, GNOME, Chrome).
+    Q_INVOKABLE void ponRutas(const QStringList &rutas, bool corta) const
+    {
+        auto *m = new QMimeData; QList<QUrl> u; QByteArray g = corta ? "cut" : "copy";
+        for (const QString &r : rutas) { u << QUrl::fromLocalFile(r); g += '\n' + u.last().toEncoded(); }
+        m->setUrls(u); m->setText(rutas.join(u'\n')); m->setData(u"application/x-kde-cutselection"_s, corta ? "1" : "0"); m->setData(u"x-special/gnome-copied-files"_s, g);
+        QGuiApplication::clipboard()->setMimeData(m);
+    }
+    Q_INVOKABLE void ponTexto(const QString &t) const { QGuiApplication::clipboard()->setText(t); }
+    Q_INVOKABLE QVariantMap rutasCopiadas() const
+    {
+        const auto *m = QGuiApplication::clipboard()->mimeData(); QStringList v;
+        if (m) for (const QUrl &u : m->urls()) if (u.isLocalFile()) v << u.toLocalFile();
+        return {{u"rutas"_s, v}, {u"corta"_s, m && (m->data(u"application/x-kde-cutselection"_s) == "1" || m->data(u"x-special/gnome-copied-files"_s).startsWith("cut"))}};
+    }
+    Q_INVOKABLE QString ruta(const QUrl &u) const { return u.isLocalFile() ? u.toLocalFile() : QString(); }
+    Q_INVOKABLE QString direccion(const QString &r) const { return QString::fromLatin1(QUrl::fromLocalFile(r).toEncoded()); }
+    Q_INVOKABLE bool abre(const QStringList &que) const { return !que.isEmpty() && QProcess::startDetached(que.first(), que.mid(1)); }
+    Q_INVOKABLE QString archivo(const QString &ruta) const
+    {
+        QFile f(ruta);
+        return f.open(QIODevice::ReadOnly) ? QString::fromUtf8(f.read(65536)).trimmed() : QString();
+    }
+    Q_INVOKABLE bool existe(const QString &ruta) const { return QFile::exists(ruta); }
+    Q_INVOKABLE QString programa(const QString &n) const { return QStandardPaths::findExecutable(n); }
+    Q_INVOKABLE QString lugarDePaso(const QString &n) const { return QStandardPaths::writableLocation(QStandardPaths::RuntimeLocation) + u'/' + n; }   // en memoria, solo de esta persona
+    Q_INVOKABLE QString casa() const { return QDir::homePath(); }
+    Q_INVOKABLE bool copia(const QString &de, const QString &a) const
+    {
+        QDir().mkpath(QFileInfo(a).path());
+        return QFile::exists(a) || QFile::copy(de, a);
+    }
+    // Solo borra entradas de «abrir al encender».
+    Q_INVOKABLE bool quitaInicio(const QString &nombre) const
+    {
+        return !nombre.contains(u'/') && QFile::remove(QDir::homePath() + u"/.config/autostart/"_s + nombre);
+    }
+    // Guion de Plasma: para el fondo y la barra. Devuelve lo que imprima el guion.
+    Q_INVOKABLE void plasma(const QString &guion, const QJSValue &listo = {})
+    {
+        llama(u"org.kde.plasmashell"_s, u"/PlasmaShell"_s, u"org.kde.PlasmaShell"_s, u"evaluateScript"_s, {guion}, listo);
+    }
+    Q_INVOKABLE void llama(const QString &serv, const QString &ruta, const QString &inter, const QString &met, const QVariantList &args = {}, const QJSValue &listo = {})
+    {
+        auto m = QDBusMessage::createMethodCall(serv, ruta, inter, met);
+        m.setArguments(args);
+        auto *w = new QDBusPendingCallWatcher(QDBusConnection::sessionBus().asyncCall(m, 8000), this);
+        connect(w, &QDBusPendingCallWatcher::finished, this, [listo](QDBusPendingCallWatcher *w) mutable {
+            if (listo.isCallable()) listo.call({w->isError() ? QString() : w->reply().arguments().value(0).toString()});
+            w->deleteLater();
+        });
+    }
+    // Servicios propios de Onda en el bus del sistema (Defensa, Centro). Pueden tardar: polkit pide la clave.
+    Q_INVOKABLE void pide(const QString &serv, const QString &ruta, const QString &met, const QVariantList &args = {}, const QJSValue &listo = {}) { manda(QDBusConnection::systemBus(), serv, ruta, met, args, listo); }
+    // Lo mismo para los servicios de la sesion (Esparki).
+    Q_INVOKABLE void dile(const QString &serv, const QString &ruta, const QString &met, const QVariantList &args = {}, const QJSValue &listo = {}) { manda(QDBusConnection::sessionBus(), serv, ruta, met, args, listo); }
+    Q_INVOKABLE void escucha(const QString &serv, const QString &ruta, const QString &nombre)
+    {
+        QDBusConnection::systemBus().connect(serv, ruta, serv, nombre, this, SLOT(llego(QString)));
+    }
+    Q_INVOKABLE void atiende(const QString &serv, const QString &ruta, const QString &nombre)
+    {
+        QDBusConnection::sessionBus().connect(serv, ruta, serv, nombre, this, SLOT(llegoSesion(QString,QDBusMessage)));
+    }
+    // Programa largo que va contando lo que hace, linea por linea (un analisis, por ejemplo).
+    Q_INVOKABLE void sigue(const QString &id, const QStringList &que)
+    {
+        para(id);
+        auto *p = new QProcess(this);
+        p->setProcessChannelMode(QProcess::MergedChannels);
+        largos.insert(id, p);
+        connect(p, &QProcess::readyReadStandardOutput, this, [this, p, id] { while (p->canReadLine()) Q_EMIT linea(id, QString::fromUtf8(p->readLine()).trimmed()); });
+        connect(p, &QProcess::finished, this, [this, p, id](int c, QProcess::ExitStatus) { if (largos.value(id) == p) largos.remove(id); Q_EMIT termino(id, c); p->deleteLater(); });
+        p->start(que.first(), que.mid(1));
+    }
+    // Igual, pero con un dato que el programa lee por su entrada. Sirve para claves: en los argumentos las veria cualquiera.
+    Q_INVOKABLE void entrega(const QString &id, const QStringList &que, const QString &dato)
+    {
+        sigue(id, que);
+        if (auto *p = largos.value(id)) { p->write(dato.toUtf8()); p->closeWriteChannel(); }
+    }
+    Q_INVOKABLE void para(const QString &id) { if (auto *p = largos.take(id)) { p->terminate(); } }
+    Q_INVOKABLE void senal(const QString &ruta, const QString &inter, const QString &nombre, const QVariantList &args = {}) const
+    {
+        auto m = QDBusMessage::createSignal(ruta, inter, nombre);
+        m.setArguments(args);
+        QDBusConnection::sessionBus().send(m);
+    }
+    Q_INVOKABLE void kwin() { llama(u"org.kde.KWin"_s, u"/KWin"_s, u"org.kde.KWin"_s, u"reconfigure"_s); }
+    Q_INVOKABLE void efecto(const QString &n, bool si)
+    {
+        pon(u"kwinrc"_s, u"Plugins"_s, n + u"Enabled"_s, si);
+        llama(u"org.kde.KWin"_s, u"/Effects"_s, u"org.kde.kwin.Effects"_s, si ? u"loadEffect"_s : u"unloadEffect"_s, {n});
+    }
+    // Paneles tactiles y ratones, segun los ve KWin. Escribir la propiedad tambien la deja guardada.
+    Q_INVOKABLE QVariantMap tactil() const
+    {
+        const auto KW = u"org.kde.KWin"_s, IF = u"org.kde.KWin.InputDevice"_s;
+        QDBusInterface g(KW, u"/org/kde/KWin/InputDevice"_s, u"org.kde.KWin.InputDeviceManager"_s);
+        for (const QString &n : g.property("devicesSysNames").toStringList()) {
+            const QString r = u"/org/kde/KWin/InputDevice/"_s + n;
+            QDBusInterface d(KW, r, IF);
+            if (!d.property("touchpad").toBool()) continue;
+            return {{u"ruta"_s, r}, {u"tapToClick"_s, d.property("tapToClick")}, {u"naturalScroll"_s, d.property("naturalScroll")},
+                    {u"pointerAcceleration"_s, d.property("pointerAcceleration")}, {u"disableWhileTyping"_s, d.property("disableWhileTyping")}};
+        }
+        return {};
+    }
+    Q_INVOKABLE void ponTactil(const QString &ruta, const QString &prop, const QVariant &v) const
+    {
+        QDBusInterface(u"org.kde.KWin"_s, ruta, u"org.kde.KWin.InputDevice"_s).setProperty(prop.toLatin1().constData(), v);
+    }
+
+    // Que el resto de Onda (isla, bloqueo) se entere de un cambio.
+    Q_INVOKABLE void ponOnda(const QString &grupo, const QString &clave, const QVariant &v)
+    {
+        KConfig c(u"ondarc"_s, KConfig::SimpleConfig);
+        c.group(grupo).writeEntry(clave, v);
+        c.sync();
+        senal(u"/org/onda/Ajustes"_s, u"org.onda.Ajustes"_s, u"cambio"_s);
+    }
+Q_SIGNALS:
+    void aviso(const QString &datos);
+    void cambio(const QString &ruta);
+    void suceso(const QString &nombre, const QString &datos);
+    void linea(const QString &id, const QString &texto);
+    void termino(const QString &id, int codigo);
+private Q_SLOTS:
+    void llego(const QString &d) { Q_EMIT aviso(d); }
+    void llegoSesion(const QString &d, const QDBusMessage &m) { Q_EMIT suceso(m.member(), d); }
+private:
+    void manda(const QDBusConnection &bus, const QString &serv, const QString &ruta, const QString &met, const QVariantList &args, const QJSValue &listo)
+    {
+        auto m = QDBusMessage::createMethodCall(serv, ruta, serv, met);
+        m.setArguments(args);
+        m.setInteractiveAuthorizationAllowed(true);
+        auto *w = new QDBusPendingCallWatcher(bus.asyncCall(m, 180000), this);
+        connect(w, &QDBusPendingCallWatcher::finished, this, [listo](QDBusPendingCallWatcher *w) mutable {
+            if (listo.isCallable()) listo.call({w->isError() ? QString() : w->reply().arguments().value(0).toString(), w->isError() ? w->error().message() : QString()});
+            w->deleteLater();
+        });
+    }
+    QHash<QString, QProcess *> largos;
+    QFileSystemWatcher *ojo = nullptr;
+    static KConfigGroup camino(KConfig &c, const QString &g)
+    {
+        const QStringList p = g.split(u'>');
+        KConfigGroup r = c.group(p.first());
+        for (const QString &x : p.mid(1)) r = r.group(x);
+        return r;
+    }
+};
+
+// Una sola ventana: si ya esta abierta, se trae al frente en la pagina pedida.
+class Puerta : public QObject
+{
+    Q_OBJECT
+    Q_CLASSINFO("D-Bus Interface", "org.onda.Ajustes")
+public:
+    using QObject::QObject;
+public Q_SLOTS:
+    void Abre(const QString &pagina, const QString &permiso) { KWindowSystem::setCurrentXdgActivationToken(permiso); Q_EMIT pide(pagina); }
+Q_SIGNALS:
+    Q_SCRIPTABLE void cambio();
+    void pide(const QString &pagina);
+};
+
+// Los iconos del tema para las vistas que no usan Kirigami: image://icono/NOMBRE
+class Iconos : public QQuickImageProvider
+{
+public:
+    Iconos() : QQuickImageProvider(QQuickImageProvider::Pixmap) {}
+    QPixmap requestPixmap(const QString &id, QSize *t, const QSize &pedido) override
+    {
+        const int n = pedido.width() > 0 ? pedido.width() : 128;
+        const QPixmap p = QIcon::fromTheme(id, QIcon::fromTheme(u"applications-games"_s)).pixmap(n, n);
+        if (t) *t = p.size();
+        return p;
+    }
+};
+
+int main(int argc, char **argv)
+{
+    QGuiApplication app(argc, argv);
+    // El modo de juego es siempre oscuro, aunque el sistema este en claro
+    if (QLatin1StringView(APP_ID) == "onda-gaming"_L1) QGuiApplication::styleHints()->setColorScheme(Qt::ColorScheme::Dark);
+    app.setApplicationName(QStringLiteral(APP_ID));
+    app.setApplicationDisplayName(QStringLiteral(APP_NOMBRE));
+    app.setDesktopFileName(QStringLiteral(APP_ID));
+    app.setWindowIcon(QIcon::fromTheme(QStringLiteral(APP_ICONO)));
+    const QString pagina = app.arguments().mid(1).join(u'\n');   // Compartir recibe varios archivos
+    auto bus = QDBusConnection::sessionBus();
+    Puerta puerta;
+    const QString servicio = QStringLiteral(APP_SERVICIO);
+    if (!bus.registerService(servicio)) {
+        auto m = QDBusMessage::createMethodCall(servicio, u"/org/onda/Ajustes"_s, u"org.onda.Ajustes"_s, u"Abre"_s);
+        m << pagina << qEnvironmentVariable("XDG_ACTIVATION_TOKEN");
+        return bus.call(m).type() == QDBusMessage::ErrorMessage;
+    }
+    bus.registerObject(u"/org/onda/Ajustes"_s, &puerta, QDBusConnection::ExportAllSlots | QDBusConnection::ExportScriptableSignals);
+    QQuickWindow::setDefaultAlphaBuffer(true);
+    QQmlApplicationEngine e;
+    e.addImageProvider(u"icono"_s, new Iconos);
+    e.rootContext()->setContextProperty(u"sis"_s, new Sistema(&app));
+    e.rootContext()->setContextProperty(u"mpris"_s, new Mpris(&app));
+    e.rootContext()->setContextProperty(u"puerta"_s, &puerta);
+    e.rootContext()->setContextProperty(u"paginaInicial"_s, pagina);
+    e.load(QUrl(QStringLiteral("qrc:/" APP_RAIZ)));
+    return e.rootObjects().isEmpty() ? 1 : app.exec();
+}
+#include "main.moc"

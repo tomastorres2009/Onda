@@ -1,0 +1,5 @@
+[Desktop Entry]
+Type=Application
+Name=Calculadora
+Exec=onda-calculadora
+X-KDE-Shortcuts=Launch (1)

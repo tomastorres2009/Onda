@@ -1,0 +1,108 @@
+#!/bin/sh
+# Identidad, arranque y valores del sistema.
+set -e
+sed -i 's/^# *\(es_CO.UTF-8\|en_US.UTF-8\)/\1/' /etc/locale.gen; locale-gen
+printf 'LANG=es_CO.UTF-8\nLANGUAGE=es_CO:es\n' > /etc/default/locale
+dpkg-divert --quiet --local --no-rename --divert /usr/lib/os-release.debian --add /usr/lib/os-release
+[ -f /usr/lib/os-release.debian ] || cp /usr/lib/os-release /usr/lib/os-release.debian
+ln -sf ../usr/lib/os-release /etc/os-release
+cat > /usr/lib/os-release <<'O'
+PRETTY_NAME="Onda 0.16 (basado en Debian 13)"
+NAME="Onda"
+VERSION_ID="13"
+VERSION="0.16 (trixie)"
+VERSION_CODENAME=trixie
+DEBIAN_VERSION_FULL=13
+ID=debian
+ID_LIKE=debian
+LOGO=onda
+HOME_URL="https://frecuencia.org"
+O
+plymouth-set-default-theme onda
+echo 'options nvidia-drm modeset=1 fbdev=1' > /etc/modprobe.d/onda-nvidia.conf
+# Defensa: la guardia prende el motor cuando ya hay firmas. Si la ISO se arma con internet, salen de fabrica.
+systemctl enable onda-guardia clamav-freshclam unattended-upgrades onda-llegue onda-arregla onda-basico onda-regresa onda-puntos.timer onda-nueva.timer onda-notebook onda-tienda.timer earlyoom || exit 1
+systemctl disable clamav-freshclam-once.timer clamav-freshclam-once.service || true   # sobra: ya corre el servicio
+grep -q '^LocalSocketMode 666' /etc/clamav/clamd.conf || exit 1
+timeout 300 freshclam --quiet || echo "Las firmas de virus se bajan en el primer encendido"
+# Voz de Esparki
+sh /usr/lib/onda/voz.sh /
+python3 -I -c 'import sys; sys.path[:0] = ["/usr/lib/onda/voz", "/usr/lib/onda/esparki"]; import voz, servicio; b = voz.Boca(); b.prepara(); a = b.tts.generate("Sube el volumen al sesenta", sid=0, speed=1.0); s = [a.samples[int(i * a.sample_rate / 16000)] for i in range(int(len(a.samples) * 16000 / a.sample_rate))]; t = voz.Oido().texto(s); print("Esparki oyo:", t); assert "volumen" in t.lower()'
+rm -rf /usr/lib/onda/esparki/__pycache__
+systemctl enable bluetooth docker.socket NetworkManager sddm fstrim.timer || true
+# La bandeja no repite lo que ya muestra el panel rápido. Se desvía el archivo para que una actualización no lo pise.
+M=/usr/share/plasma/plasmoids/org.kde.plasma.private.systemtray/contents/config/main.xml
+[ -e "$M.kde" ] || { dpkg-divert --quiet --local --rename --divert "$M.kde" --add "$M"; cp "$M.kde" "$M"; }
+python3 - "$M" <<'PY'
+import re, sys
+p = sys.argv[1]; s = open(p).read()
+n = "org.kde.plasma.networkmanagement,org.kde.plasma.volume,org.kde.plasma.battery,org.kde.plasma.brightness,org.kde.plasma.bluetooth,org.kde.plasma.notifications,org.kde.plasma.mediacontroller,org.kde.plasma.clipboard,org.kde.plasma.devicenotifier"
+s, k = re.subn(r'(<entry name="hiddenItems".*?<default>)[^<]*(</default>)', lambda m: m.group(1) + n + m.group(2), s, count=1, flags=re.S)
+if k != 1: raise SystemExit("la bandeja cambio de formato")
+open(p, "w").write(s)
+PY
+# Frecuencia viene como app propia.
+[ -x /opt/Frecuencia/frecuencia ] && [ -e /usr/share/icons/hicolor/512x512/apps/frecuencia.png ] || { echo "falta Frecuencia"; exit 1; }
+# Lo que Onda cambia de otros programas: bloqueo, nombres, dock, traductor. Es lo mismo que corre cada actualización.
+sh /usr/lib/onda/asienta.sh
+# Docker arranca cuando se usa; el sintetizador MIDI no hace falta encendido siempre
+systemctl disable docker.service || true
+# Docker trae a containerd consigo cuando se usa; Android pone su propia red. Nadie los necesita en cada encendido.
+systemctl disable containerd.service lxc.service lxc-net.service lxc-monitord.service NetworkManager-wait-online.service 2>/dev/null || true
+# El avisador de la Tienda ocupaba 175 MB todo el tiempo: lo reemplaza onda-tienda.timer, que actualiza y se va.
+f=/etc/xdg/autostart/org.kde.discover.notifier.desktop
+if [ -e $f ]; then dpkg-divert --local --rename --divert /usr/share/onda/tienda-avisador.kde --add $f || exit 1; fi   # fuera de esa carpeta: systemd prende todo lo que haya ahi, tenga el nombre que tenga
+systemctl --global mask app-org.kde.discover.notifier@autostart.service || exit 1
+printf '[Desktop Entry]\nType=Application\nName=Tienda\nExec=true\nHidden=true\n' > $f
+# El motor del antivirus duerme en su enchufe: onda-guardia decide si se queda despierto segun la memoria.
+systemctl disable clamav-daemon.service; systemctl enable clamav-daemon.socket || exit 1
+systemctl --global disable fluidsynth.service || true
+# Los efectos de vidrio tienen que haber entrado, y con todas sus librerías
+for f in forceblur kwin4_effect_shapecorners; do ldd /usr/lib/x86_64-linux-gnu/qt6/plugins/kwin/effects/plugins/$f.so | grep 'not found' && exit 1; done
+# El comando y sus piezas tienen que abrir
+python3 -I /usr/bin/onda ayuda >/dev/null; python3 -I -c "import dbus, gi, PIL"
+for x in onda-isla onda-compartir onda-internet onda-ajustes onda-defensa onda-esparki onda-bienvenida onda-gaming onda-musica onda-galeria onda-tareas onda-calculadora onda-claves onda-estudio onda-pdf onda-video onda-android onda-alarmas onda-notas onda-clima onda-calendario onda-grabadora onda-portapapeles onda-traductor onda-camara; do if ldd /usr/bin/$x | grep "not found"; then exit 1; fi; done
+# Compartir y KDE Connect: abiertos solo para redes de casa, nunca para internet
+for red in 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16; do
+  ufw allow proto tcp from $red to any port 1714:1764 >/dev/null 2>&1 || true; ufw allow proto udp from $red to any port 1714:1764 >/dev/null 2>&1 || true
+  ufw allow proto tcp from $red to any port 47800 >/dev/null 2>&1 || true
+done
+grep -q 47800 /etc/ufw/user.rules || { echo "FALTA la regla de Compartir en el cortafuegos"; exit 1; }
+ufw --force enable >/dev/null 2>&1 || sed -i 's/^ENABLED=.*/ENABLED=yes/' /etc/ufw/ufw.conf
+sed -i 's|^SHELL=.*|SHELL=/usr/bin/zsh|; s|^#*DSHELL=.*|DSHELL=/usr/bin/zsh|' /etc/default/useradd /etc/adduser.conf || true
+# El módulo de NVIDIA tiene que haberse compilado para el núcleo que lleva la ISO
+for k in /lib/modules/*; do v=$(basename $k); find $k -name 'nvidia.ko*' | grep -q . || { echo "FALTA el driver de NVIDIA para $v"; dkms status; exit 1; }; done
+# Instalador: no elige ningún disco por su cuenta, para no pisar Windows por accidente
+C=/etc/calamares
+sed -i 's/^branding:.*/branding: onda/' $C/settings.conf
+sed -i 's/^    - bluetooth$/    - bluetooth\n    - docker\n    - kvm\n    - dialout/' $C/modules/users.conf
+printf '\nuser:\n    shell: /usr/bin/zsh\n' >> $C/modules/users.conf
+sed -i 's/^Name=.*/Name=Instalar Onda/; /^Name\[/d; s/^Icon=.*/Icon=onda/; s/^Exec=.*/Exec=onda-instalar/' /usr/share/applications/calamares-install-debian.desktop 2>/dev/null || true
+# El icono del instalador lo pone onda-vivo.sh, sin carreras con la creación de carpetas
+rm -f /etc/xdg/autostart/calamares-desktop-icon.desktop
+printf "[General]\ntype=image\nbackground=/usr/share/wallpapers/Onda-Aurora/contents/images/2560x1440.jpg\n" > /usr/share/sddm/themes/breeze/theme.conf.user
+gtk-update-icon-cache -qf /usr/share/icons/hicolor || true
+update-initramfs -u -k all
+apt-get purge -y needrestart >/dev/null 2>&1 || true
+apt-get clean
+
+# El reloj de la placa se deja como lo usa Windows (hora local): asi conviven en la misma PC sin correrse 5 horas.
+# El instalador lo pasaria a UTC, por eso se le quita ese paso; el resto lo hace 9990-onda-reloj.
+sed -i '/^  - hwclock$/d' /etc/calamares/settings.conf; ! grep -q '^  - hwclock' /etc/calamares/settings.conf || exit 1
+systemctl enable systemd-timesyncd || exit 1
+for p in systemd-timesyncd cryptsetup-initramfs rfkill; do dpkg-query -W -f='${db:Status-Status}' $p | grep -qx installed || { echo "falta $p"; exit 1; }; done
+
+# Nombres del menu de encendido en español. Con dpkg-divert, las actualizaciones de GRUB caen en el original y esto sigue puesto.
+for g in 10_linux 30_os-prober 30_uefi-firmware; do
+  [ -f /etc/grub.d/$g ] || { echo "falta $g"; exit 1; }
+  dpkg-divert --local --rename --divert /usr/lib/onda/grub/$g.original --add /etc/grub.d/$g || exit 1
+  install -m 755 /usr/lib/onda/grub/en-espanol /etc/grub.d/$g
+done
+
+# La primera pregunta de Steam, en español. El original se sigue actualizando aparte.
+if [ -f /usr/games/steam ]; then
+  [ -e /usr/games/steam.distrib ] || dpkg-divert --local --rename --divert /usr/games/steam.distrib --add /usr/games/steam || exit 1
+  install -m 755 /usr/lib/onda/steam-en-espanol /usr/games/steam
+  grep -q 'title="Steam installer"' /usr/games/steam.distrib || echo "aviso: Steam cambio su texto"
+fi
+

@@ -1,0 +1,9 @@
+firma/
+*.p12
+*.iso
+build/
+.gradle/
+.kotlin/
+local.properties
+__pycache__/
+pc/config/includes.chroot_after_packages/usr/share/onda/manifiesto.json

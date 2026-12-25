@@ -1,0 +1,15 @@
+[kdeglobals][General]
+ColorScheme=Onda
+[kdeglobals][KDE]
+widgetStyle=kvantum
+[kdeglobals][Icons]
+Theme=Onda
+[plasmarc][Theme]
+name=onda
+[Wallpaper]
+Image=Onda-Atardecer
+[kcminputrc][Mouse]
+cursorTheme=Onda-puntero
+[kwinrc][org.kde.kdecoration2]
+library=org.kde.breeze
+theme=Breeze

@@ -1,0 +1,668 @@
+#!/usr/bin/python3 -I
+"""onda: todo lo de Onda desde la terminal. Usa las mismas piezas que los botones, asi nada se comporta distinto."""
+import json, os, re, shutil, subprocess, sys, time
+L = "/usr/lib/onda"; sys.path[:0] = [L, L + "/esparki"]
+sys.dont_write_bytecode = True
+TTY = sys.stdout.isatty() and not os.environ.get("NO_COLOR")
+def pinta(c, t): return f"\033[{c}m{t}\033[0m" if TTY else str(t)
+def verde(t): return pinta("38;5;114", t)
+def ambar(t): return pinta("38;5;221", t)
+def rojo(t): return pinta("38;5;209", t)
+def fuerte(t): return pinta("1", t)
+def tenue(t): return pinta("2", t)
+class Mal(Exception): pass
+
+
+def corre(*o, espera=30):
+    try: return subprocess.run(o, capture_output=True, text=True, timeout=espera)
+    except FileNotFoundError: raise Mal(f"Falta {o[0]}") from None
+    except subprocess.TimeoutExpired: raise Mal(f"{o[0]} tardó demasiado") from None
+def pieza(n, *a, espera=90):
+    r = corre("/usr/bin/python3", "-I", f"{L}/{n}", *a, espera=espera)
+    try: d = json.loads(r.stdout.strip().splitlines()[-1])
+    except (ValueError, IndexError): raise Mal("Esa parte de Onda no contestó") from None
+    if isinstance(d, dict) and d.get("error"): raise Mal(d["error"])
+    return d
+def renglones(n, *a):
+    p = subprocess.Popen(["/usr/bin/python3", "-I", f"{L}/{n}", *a], stdout=subprocess.PIPE, text=True)
+    try:
+        for l in p.stdout:
+            try: yield json.loads(l)
+            except ValueError: pass
+    finally: p.terminate(); p.wait()
+def pregunta(t):
+    if SI: return True
+    if not sys.stdin.isatty(): raise Mal("Hace falta confirmar. Agrega --si")
+    try: return input(f"{t} [s/N] ").strip().lower() in ("s", "si", "sí")
+    except (EOFError, KeyboardInterrupt): print(); return False
+def tabla(v):
+    a = max((len(x[0]) for x in v), default=0) + 3
+    for n, t, *q in v: print(n.ljust(a) + t + (("   " + tenue(q[0])) if q and q[0] else ""))
+def dame(d):
+    if JSON: print(json.dumps(d, ensure_ascii=False, indent=1)); return True
+def si_no(t):
+    if t.lower() in ("si", "sí", "on", "1"): return True
+    if t.lower() in ("no", "off", "0"): return False
+    raise Mal("Di si o no")
+def numero(t, a, b):
+    if not t.isdigit() or not a <= int(t) <= b: raise Mal(f"Va un número de {a} a {b}")
+    return int(t)
+
+
+def tema(a):
+    """tema [NOMBRE | guarda NOMBRE | borra NOMBRE]|Ver o cambiar el estilo"""
+    from entiende import plano
+    if a and a[0] == "guarda" and len(a) > 1: r = pieza("temas.py", "guarda", " ".join(a[1:])); return dame(r) or print(verde("✓"), f"Guardé el tema {r['nombre']}")
+    d = pieza("temas.py", "lista")
+    if not a: return dame(d) or tabla([(("● " if t["id"] == d["puesto"] else "  ") + t["nombre"], t["dice"]) for t in d["temas"]])
+    que = "borra" if a[0] == "borra" and len(a) > 1 else "pon"; n = plano(" ".join(a[1:] if que == "borra" else a))
+    t = next((t for t in d["temas"] if plano(t["nombre"]).startswith(n) or t["id"] == n), None)
+    if not t: raise Mal(f"No hay un tema «{' '.join(a)}». Mira los que hay con: onda tema")
+    if que == "borra" and not pregunta(f"¿Borro el tema {t['nombre']}?"): return
+    r = pieza("temas.py", que, t["id"]); dame(r) or print(verde("✓"), "Borré el tema" if que == "borra" else "Tema", t["nombre"])
+
+
+def aspecto(a):
+    """aspecto [claro | oscuro | hora | fondo no/hora/clima | color si/no]|Modo claro u oscuro, y lo que cambia solo"""
+    if a == ["hora"]: r = pieza("aspecto.py", "solo", "si")
+    elif a in (["claro"], ["oscuro"]): pieza("aspecto.py", "solo", "no"); r = pieza("aspecto.py", *a)
+    elif len(a) == 2 and (a[0] == "color" or a[0] == "fondo" and a[1] in ("no", "hora", "clima")): r = pieza("aspecto.py", a[0], a[1] if a[0] == "fondo" else "si" if si_no(a[1]) else "no")
+    elif a: raise Mal("Va: onda aspecto claro")
+    else: r = pieza("aspecto.py", "estado")
+    dame(r) or tabla([("Aspecto", ("claro" if r["claro"] else "oscuro") + (f", cambia solo a las {r['de']} y a las {r['a']}" if r["solo"] else "")), ("Fondo", {"no": "fijo", "hora": "cambia con la hora", "clima": "cambia con el clima"}[r["fondo"]]), ("Color", "del fondo" if r["color"] else "elegido")])
+def modo(a):
+    """modo [NOMBRE | guarda NOMBRE | borra NOMBRE | fabrica NOMBRE]|Ver o cambiar de modo"""
+    from entiende import plano
+    d = pieza("modos.py", "lista")
+    if not a:
+        if dame(d): return
+        return tabla([(("● " if m["id"] == d["modo"] else "  ") + m["nombre"], m["dice"], m["id"]) for m in d["modos"]])
+    if a[0] == "guarda" and len(a) > 1: r = pieza("modos.py", "guarda", " ".join(a[1:])); return dame(r) or print(verde("✓"), f"Guardé el modo {r['nombre']}")
+    que = "pon"
+    if a[0] in ("borra", "fabrica") and len(a) > 1: que, a = a[0], a[1:]
+    n = plano(" ".join(a)); m = next((m for m in d["modos"] if n in (m["id"], plano(m["nombre"]))), None) or next((m for m in d["modos"] if plano(m["nombre"]).startswith(n)), None)
+    if not m: raise Mal(f"No hay un modo «{' '.join(a)}». Mira los que hay con: onda modo")
+    if que == "borra" and not pregunta(f"¿Borro el modo {m['nombre']}?"): return
+    r = pieza("modos.py", que, m["id"])
+    if dame(r): return
+    if que == "borra": return print(verde("✓"), f"Borré el modo {m['nombre']}")
+    N = {"fondo": "Fondo", "color": "Color", "tarjeta": "Widgets", "ancho": "Barra", "alto": "Barra", "fijas": "Apps", "turbo": "Turbo", "luces": "Luces", "bloqueo": "Bloqueo", "bluetooth": "Bluetooth", "llamado": "Oye Esparki"}
+    print("   ".join(f"{verde('✓')} {x}" for x in dict.fromkeys(N[k] for k in r.get("cambio", []) if k in N)) or f"{verde('✓')} " + (f"Ya estaba en {m['nombre']}" if m['id'] == d['modo'] else f"Modo {m['nombre']}"))
+
+
+AJUSTES = {"volumen": "0 a 100", "brillo": "5 a 100", "wifi": "si o no", "bluetooth": "si o no", "vidrio": "si o no", "luz-nocturna": "si o no", "no-molestar": "si o no", "luces-teclado": "si o no", "potencia": "silencio, equilibrado o turbo", "fondo": "atardecer, aurora, lago, neon o un archivo", "color": "#rrggbb"}
+def ajuste(a):
+    """ajuste [NOMBRE VALOR]|Cambiar un ajuste sin abrir ventanas"""
+    import hace
+    if not a: return dame(AJUSTES) or tabla([(k, v) for k, v in AJUSTES.items()])
+    n = a[0].lower().replace("_", "-")
+    if n not in AJUSTES: raise Mal(f"No conozco el ajuste «{a[0]}». Míralos con: onda ajuste")
+    if len(a) < 2: raise Mal(f"{n}: {AJUSTES[n]}")
+    v = " ".join(a[1:])
+    if n in ("volumen", "brillo"): t = getattr(hace, n)(a=numero(v, 5 if n == "brillo" else 0, 100))
+    elif n == "potencia":
+        p = {"silencio": "power-saver", "equilibrado": "balanced", "turbo": "performance"}.get(v.lower())
+        if not p: raise Mal(AJUSTES[n])
+        t = hace.modo(p)
+    elif n == "color":
+        if not re.fullmatch(r"#[0-9a-fA-F]{6}", v): raise Mal("El color va así: #e2503a")
+        corre("plasma-apply-colorscheme", "--accent-color", v); t = "Color cambiado"
+    elif n == "fondo":
+        import modos
+        u = {"atardecer": modos.V + "atardecer.mp4", "aurora": modos.V + "aurora.mp4", "neon": modos.V + "neon.mp4", "lago": hace.FONDOS["lago"]}.get(v.lower())
+        if not u:
+            f = os.path.abspath(os.path.expanduser(v))
+            if not re.search(r"\.(mp4|webm|mkv|mov|jpe?g|png|webp|avif)$", f, re.I) or not os.path.isfile(f): raise Mal("Ese archivo no existe o no es una foto ni un video")
+            from urllib.parse import quote; u = "file://" + quote(f)
+        modos.aplica({"fondo": u}, {}); t = "Fondo cambiado"
+    else: t = hace.interruptor({"luz-nocturna": "luz nocturna", "no-molestar": "no molestar", "luces-teclado": "luces del teclado"}.get(n, n), si_no(v))
+    dame({"ajuste": n, "valor": v, "dice": t}) or print(verde("✓"), t)
+
+
+def instala(a):
+    """instala NOMBRE|Busca la app donde esté y la instala"""
+    if not a: raise Mal("¿Qué instalo? Por ejemplo: onda instala blender")
+    n = " ".join(a); v = []
+    for l in corre("flatpak", "search", "--columns=application,name,description", n, espera=60).stdout.splitlines()[:6]:
+        c = l.split("\t")
+        if len(c) >= 2 and "." in c[0]: v.append(("flatpak", c[0], c[1], c[2] if len(c) > 2 else ""))
+    if re.fullmatch(r"[a-z0-9][a-z0-9+.-]+", n.lower()):
+        r = corre("apt-cache", "show", "--no-all-versions", n.lower()).stdout; m = re.search(r"^Description[^:]*: (.+)$", r, re.M)
+        if m: v.append(("apt", n.lower(), n.lower(), m[1]))
+    if not v: raise Mal(f"No encontré «{n}»")
+    if JSON: return dame([dict(zip(("de", "id", "nombre", "dice"), x)) for x in v])
+    for i, (d, idd, nom, t) in enumerate(v, 1): print(f"{fuerte(i)}  {nom}  {tenue('Tienda' if d == 'flatpak' else 'Debian')}  {t[:70]}")
+    k = 0
+    if len(v) > 1 and not SI:
+        if not sys.stdin.isatty(): raise Mal("Hay varias. Agrega --si para la primera")
+        try: t = input("¿Cuál? [1] ").strip() or "1"
+        except (EOFError, KeyboardInterrupt): print(); return
+        k = numero(t, 1, len(v)) - 1
+    elif not pregunta("¿La instalo?"): return
+    d, idd, nom, _ = v[k]
+    os.execvp("flatpak", ["flatpak", "install", "-y", "flathub", idd]) if d == "flatpak" else os.execvp("sudo", ["sudo", "apt", "install", idd])
+
+
+def quita(a):
+    """quita NOMBRE|Desinstala una app"""
+    if not a: raise Mal("¿Qué quito?")
+    n = " ".join(a).lower(); v = [l.split("\t") for l in corre("flatpak", "list", "--app", "--columns=application,name").stdout.splitlines()]
+    m = next((x for x in v if len(x) > 1 and n in (x[0].lower(), x[1].lower())), None)
+    if m: return os.execvp("flatpak", ["flatpak", "uninstall", "-y", m[0]]) if pregunta(f"¿Quito {m[1]}?") else None
+    if corre("dpkg", "-s", n).returncode: raise Mal(f"No tienes «{n}»")
+    os.execvp("sudo", ["sudo", "apt", "remove", n])   # apt muestra lo que se va y pregunta
+
+
+def seguridad(a):
+    """seguridad|Cómo está la protección de la PC"""
+    from recado import Fallo, pide
+    try: d = json.loads(pide("org.onda.Defensa", "/org/onda/Defensa", "org.onda.Defensa", "Estado", sistema=True))
+    except (Fallo, ValueError): d = {}
+    try:
+        with open("/etc/ufw/ufw.conf") as f: muro = "ENABLED=yes" in f.read()
+    except OSError: muro = False
+    act = sum(1 for l in corre("apt", "list", "--upgradable").stdout.splitlines() if "/" in l)
+    d["cortafuegos"] = muro; d["pendientes"] = act
+    if dame(d): return
+    tabla([("Antivirus", verde("vigilando") if d.get("vigilando") else ambar("listo, sin vigilar") if d.get("motor") else rojo("no contesta"), f"{d['firmas']:,} firmas".replace(",", ".") if d.get("firmas") else ""), ("Cuarentena", verde("vacía") if not d.get("cuarentena") else ambar(f"{d['cuarentena']} archivos"), ""),
+           ("Cortafuegos", verde("activo") if muro else rojo("apagado"), ""), ("Actualizaciones", verde("al día") if not act else ambar(f"{act} pendientes"), "onda actualiza" if act else "")])
+
+
+def analiza(a):
+    """analiza [CARPETA]|Busca virus"""
+    r = os.path.abspath(os.path.expanduser(a[0])) if a else "rapido"
+    if a and not os.path.exists(r): raise Mal("Eso no existe")
+    malo = 0; fin = {}
+    for d in renglones("analiza.py", r):
+        if d.get("fase") == "amenaza": malo += 1; print(rojo("✗"), d["virus"], d["ruta"])
+        elif d.get("fase") == "listo": fin = d
+        elif d.get("fase") == "error": raise Mal(d.get("texto") or "No se pudo analizar")
+        elif TTY and d.get("fase") == "motor": print("\rPreparando el antivirus…", end="", flush=True)
+        elif TTY and d.get("hechos"): print(f"\r{d['hechos']} de {d.get('total', '?')}", end="", flush=True)
+    if TTY: print("\r\033[K", end="")
+    # Sin un final claro no se dice «limpio»: seria una tranquilidad falsa.
+    if not fin: raise Mal("El análisis se cortó antes de terminar")
+    dame({**fin, "amenazas": malo}) or print(rojo(f"{malo} amenazas. Ábrelas en Defensa") if malo else f"{verde('✓')} Limpio, {fin.get('hechos', 0)} archivos")
+    return 1 if malo else 0
+
+
+def red(a):
+    """red [mide | qr | zona si/no | arregla]|Velocidad, wifi en QR y arreglos"""
+    q = a[0] if a else ""
+    if q == "mide":
+        d = {}
+        for x in renglones("internet.py", "mide"):
+            if x.get("error"): raise Mal(x["error"])
+            d.update(x)
+            if TTY and not JSON: print(f"\rBajada {d.get('bajada', '–')}   Subida {d.get('subida', '–')}   ", end="", flush=True)
+        if TTY and not JSON: print("\r\033[K", end="")
+        return dame(d) or print(f"Bajada {fuerte(d['bajada'])} Mbps   Subida {fuerte(d['subida'])} Mbps   Respuesta {fuerte(d['respuesta'])} ms")
+    if q == "qr": d = pieza("internet.py", "qr", "mia"); return dame(d) or (dibuja(d["qr"]), print(d["nombre"]))
+    if q == "zona" and len(a) == 2: d = pieza("internet.py", "zona", "si" if si_no(a[1]) else "no"); return dame(d) or print(verde("✓"), "Zona wifi", "encendida" if si_no(a[1]) else "apagada")
+    if q == "arregla":
+        for x in renglones("internet.py", "arregla"): print(x["fin"] if "fin" in x else f"{verde('✓') if x['bien'] else rojo('✗')} {x['paso']}")
+        return
+    if q: raise Mal("Prueba con: mide, qr, zona o arregla")
+    d = next(renglones("internet.py", "vivo")); g = pieza("internet.py", "gasto"); w = d.get("wifi"); d["gasto"] = g
+    dame(d) or tabla([("Red", w["nombre"] if w else "Cable" if d["cable"] else rojo("sin conexión"), f"{w['red']}, señal {w['senal']} %" if w else ""), ("Este mes", f"{g['mes'] / 1e9:.1f} GB".replace(".", ",") if g.get("mes") else "sin datos", ""), ("Última medida", f"{g['ultima']['bajada']} Mbps" if g.get("ultima") else "nunca", "onda red mide")])
+
+
+def dibuja(filas):
+    """Dos renglones del codigo por linea, con margen, para que la camara lo lea en cualquier fondo."""
+    n = len(filas) + 4; f = ["0" * n] * 2 + ["00" + x + "00" for x in filas] + ["0" * n] * 2
+    if len(f) % 2: f.append("0" * n)
+    for a, b in zip(f[::2], f[1::2]): print("\033[38;5;16;48;5;231m" + "".join({"00": " ", "10": "▀", "01": "▄", "11": "█"}[x + y] for x, y in zip(a, b)) + "\033[0m")
+
+
+def comparte(a):
+    """comparte [ARCHIVOS]|Código QR para pasar archivos con el celular"""
+    r = [os.path.abspath(os.path.expanduser(x)) for x in a]
+    if (m := next((x for x in r if not os.path.exists(x)), None)): raise Mal(f"No existe {m}")
+    for d in renglones("compartir.py", "qr", *r):
+        if d.get("enlace"): dame({"enlace": d["enlace"]}) or (dibuja(d["qr"]), print(d["enlace"], tenue("Ctrl+C para apagarlo")))
+        elif d.get("fase") == "listo": print(verde("✓"), "Llegó" if d.get("llega") else "Enviado", d["nombre"])
+        elif d.get("fase") == "error": print(rojo("✗"), d.get("nombre", ""), d.get("texto", ""))
+
+
+def servicios(a):
+    """servicios [NOMBRE prende/apaga/reinicia/registros]|Contenedores y servicios"""
+    v = []
+    if shutil.which("docker"):
+        r = corre("docker", "ps", "-a", "--format", "{{json .}}", espera=10)
+        for l in r.stdout.splitlines() if not r.returncode else []:
+            d = json.loads(l); v.append({"nombre": d["Names"], "tipo": "contenedor", "vivo": d["State"] == "running", "puertos": d.get("Ports", ""), "dice": d.get("Status", "")})
+    propios = {f for d in (os.path.expanduser("~/.config/systemd/user"), "/etc/systemd/system") if os.path.isdir(d) for f in os.listdir(d) if f.endswith(".service") and not os.path.islink(os.path.join(d, f)) and not f.startswith("onda-")}
+    for f in sorted(propios):
+        u = os.path.exists(os.path.expanduser(f"~/.config/systemd/user/{f}")); s = corre("systemctl", *(["--user"] if u else []), "show", f, "-p", "ActiveState,SubState,Description").stdout
+        d = dict(l.split("=", 1) for l in s.splitlines() if "=" in l); v.append({"nombre": f[:-8], "tipo": "usuario" if u else "sistema", "vivo": d.get("ActiveState") == "active", "falla": d.get("ActiveState") == "failed", "puertos": "", "dice": d.get("Description", "")})
+    if not a: return dame(v) or (tabla([((verde("●") if x["vivo"] else rojo("●") if x.get("falla") else tenue("○")) + " " + x["nombre"], x["puertos"].split("->")[0].split(":")[-1].ljust(6), x["dice"]) for x in v]) if v else print("No tienes servicios ni contenedores todavía"))
+    x = next((x for x in v if x["nombre"] == a[0]), None)
+    if not x: raise Mal(f"No hay un servicio «{a[0]}»")
+    q = a[1] if len(a) > 1 else "registros"; O = {"prende": "start", "apaga": "stop", "reinicia": "restart"}
+    if q == "registros": o = ["docker", "logs", "--tail", "60", x["nombre"]] if x["tipo"] == "contenedor" else ["journalctl", *(["--user"] if x["tipo"] == "usuario" else []), "-n", "60", "--no-pager", "-u", x["nombre"]]; os.execvp(o[0], o)
+    if q not in O: raise Mal("Prueba con: prende, apaga, reinicia o registros")
+    if q == "apaga" and not pregunta(f"¿Apago {x['nombre']}?"): return
+    r = subprocess.run(["docker", O[q], x["nombre"]] if x["tipo"] == "contenedor" else ["systemctl", *(["--user"] if x["tipo"] == "usuario" else []), O[q], x["nombre"]], stdout=subprocess.DEVNULL)
+    if r.returncode: raise Mal(f"No pude. Mira por qué con: onda servicios {x['nombre']} registros")
+    print(verde("✓"), x["nombre"], {"prende": "prendido", "apaga": "apagado", "reinicia": "reiniciado"}[q])
+
+
+def juego(a):
+    """juego [NOMBRE | grande | foto | graba | para | turbo si/no]|Abrir juegos, capturas y turbo"""
+    if a and a[0] in ("foto", "graba", "para") and len(a) == 1: r = corre("/usr/bin/python3", "-I", f"{L}/juego.py", a[0], espera=60); return r.returncode
+    if a == ["grande"]: subprocess.Popen(["onda-gaming"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True); return
+    if a and a[0] == "turbo" and len(a) == 2: s = si_no(a[1]); corre("/usr/bin/python3", "-I", f"{L}/juego.py", "acelera", "si" if s else "no"); return print(verde("✓"), "Turbo", "prendido" if s else "apagado")
+    v = pieza("juegos.py", "lista")
+    if not a: return dame(v) or (tabla([(x["nombre"][:44], x["de"], f"{x['peso'] / 1e9:.0f} GB" if x["peso"] > 1e9 else "") for x in v]) if v else print("Todavía no tienes juegos. Prueba con: onda instala heroic"))
+    from entiende import plano
+    n = plano(" ".join(a)); m = next((x for x in v if plano(x["nombre"]) == n), None) or next((x for x in v if n in plano(x["nombre"])), None)
+    if not m: raise Mal(f"No encontré «{' '.join(a)}»")
+    if corre("/usr/bin/python3", "-I", f"{L}/juegos.py", "abre", m["id"]).returncode: raise Mal("No pude abrirlo")
+    print(verde("✓"), "Abriendo", m["nombre"])
+
+
+def widgets(a):
+    """widgets [permite APP | niega APP | quita APP | ejemplo]|Widgets de apps al bloquear"""
+    if a == ["ejemplo"]: pieza("tarjetas.py", "ejemplo"); return print(verde("✓"), "Puesto. Bloquea con Windows + L para verlo")
+    v = pieza("tarjetas.py", "lista")
+    if not a: return dame(v) or (tabla([((verde("●") if x["permiso"] else ambar("●") if x["permiso"] is None else tenue("○")) + " " + x["nombre"], "pide permiso" if x["permiso"] is None else "se ve" if x["permiso"] else "no se ve", ", ".join(w["titulo"] for w in x["widgets"])) for x in v]) if v else print("Ninguna app ha pedido un widget. Mira uno con: onda widgets ejemplo"))
+    if len(a) != 2 or a[0] not in ("permite", "niega", "quita"): raise Mal("Va: onda widgets permite APP")
+    m = next((x for x in v if a[1].lower() in (x["app"].lower(), x["nombre"].lower())), None)
+    if not m: raise Mal(f"«{a[1]}» no ha pedido un widget")
+    pieza("tarjetas.py", {"quita": "olvida"}.get(a[0], a[0]), m["app"]); print(verde("✓"), m["nombre"])
+
+
+def divide(a):
+    """divide [2 | 3 | 4 | grande | 1+2 | APP con APP]|Reparte las ventanas en la pantalla"""
+    import hace
+    if "con" in a[1:-1]: i = a.index("con"); t = hace.juntar(" ".join(a[:i]), " ".join(a[i + 1:])); return print(verde("✓"), t)
+    n = {"": "repartir", "2": "dos", "3": "tres", "4": "cuatro", "grande": "una grande", "1+2": "una y dos"}.get(" ".join(a).lower())
+    if not n: raise Mal("Va: onda divide 2, 3, 4, grande, 1+2, o: onda divide chrome con terminal")
+    hace.ventana(n); print(verde("✓"), "Ventanas repartidas")
+
+
+def escritorio(a):
+    """escritorio [pon QUE chico/mediano/grande | quita QUE]|Widgets del escritorio"""
+    import hace
+    v = pieza("widgets.py", "lista"); hay = [x["que"] for x in v]
+    if not a: return dame({"puestos": hay, "todos": list(hace.WIDGETS)}) or tabla([((verde("●") if k in hay else tenue("○")) + " " + k, n) for k, n in hace.WIDGETS.items()])
+    if len(a) < 2 or a[0] not in ("pon", "quita") or a[1] not in hace.WIDGETS: raise Mal("Va: onda escritorio pon clima grande")
+    if a[0] == "quita": return print(verde("✓"), hace.widget(a[1], False))
+    t = a[2] if len(a) > 2 else "mediano"
+    if t not in ("chico", "mediano", "grande"): raise Mal("El tamaño es chico, mediano o grande")
+    if pieza("widgets.py", "pon", a[1], t).get("lleno"): raise Mal("No queda espacio en el escritorio")
+    print(verde("✓"), hace.WIDGETS[a[1]])
+
+
+def animaciones(a):
+    """animaciones [completas | equilibradas | ligeras | ninguna]|Cuánto se mueve todo"""
+    if not a: d = pieza("animaciones.py", "cual"); return dame(d) or print("Animaciones", d["nombre"])
+    n = next((k for k, v in {"todo": "completas", "medio": "equilibradas", "poco": "ligeras", "nada": "ninguna"}.items() if v.startswith(a[0].lower())), None)
+    if not n: raise Mal("Son: completas, equilibradas, ligeras o ninguna")
+    print(verde("✓"), "Animaciones", pieza("animaciones.py", "pon", n)["nombre"])
+
+
+def repisa(a):
+    """repisa [ARCHIVOS | vacia]|Deja archivos en la isla para soltarlos en otra ventana"""
+    from recado import Fallo, pide
+    try:
+        with open(os.path.expanduser("~/.local/share/onda/repisa.json")) as f: v = json.load(f)
+    except (OSError, ValueError): v = []
+    if not a: return dame([x["u"] or x["texto"] for x in v]) or (print("\n".join(x["nombre"] for x in v)) if v else print("Vacía. Pon algo con: onda repisa foto.jpg"))
+    r = [] if a == ["vacia"] else [os.path.abspath(os.path.expanduser(x)) for x in a]
+    if (m := next((x for x in r if not os.path.exists(x)), None)): raise Mal(f"No existe {m}")
+    try: pide("org.onda.Isla", "/org/onda/Isla", "org.onda.Isla", "Repisa", r)
+    except Fallo: raise Mal("La isla no contestó") from None
+    print(verde("✓"), "Repisa vacía" if not r else "En la isla")
+
+
+def tareas(a):
+    """tareas [cierra NOMBRE | corta NOMBRE]|Qué está abierto, cuánto gasta y cerrarlo"""
+    g = renglones("tareas.py", "mira"); d = next(g, None); g.close()
+    if not d: raise Mal("No pude mirar")
+    v = [x for x in d["l"] if x["app"]]; T = lambda b: f"{b / 1073741824:.1f} GB".replace(".", ",") if b > 1e9 else f"{b // 1048576} MB"
+    if not a: return dame(d) or (print(f"Procesador {fuerte(d['cpu'])} %   Memoria {fuerte(T(d['mem']))} de {T(d['memt'])}" + (f"   Gráfica {fuerte(d['gpu'])} %" if d["gpu"] is not None else "") + "\n"), tabla([(x["nombre"], f"{x['cpu']:5.1f} %".replace(".", ","), T(x["mem"])) for x in sorted(v, key=lambda x: -x["mem"])]))
+    from entiende import plano
+    if len(a) < 2 or a[0] not in ("cierra", "corta"): raise Mal("Va: onda tareas cierra chrome")
+    n = plano(" ".join(a[1:])); x = next((x for x in v if plano(x["nombre"]) == n), None) or next((x for x in v if n in plano(x["nombre"])), None)
+    if not x: raise Mal(f"«{' '.join(a[1:])}» no está abierta")
+    if a[0] == "corta" and not pregunta(f"¿Corto {x['nombre']}? Pierdes lo que no guardaste"): return
+    pieza("tareas.py", "mata" if a[0] == "corta" else "cierra", str(x["pid"]), str(x["inicio"])); print(verde("✓"), x["nombre"], "cortada" if a[0] == "corta" else "cerrada")
+
+
+def archivos(a):
+    """archivos [CARPETA | busca TEXTO | ordena CARPETA | espacio | papelera | deshace]|Abre Archivos donde digas"""
+    import hace
+    if a == ["deshace"]: d = pieza("archivos.py", "deshace"); return dame(d) or print(verde("✓"), d["dice"])
+    if a[:1] == ["ordena"]: d = pieza("archivos.py", "ordena", *([os.path.abspath(os.path.expanduser(" ".join(a[1:])))] if len(a) > 1 else [])); return dame(d) or print(verde("✓"), f"{d['hechos']} archivos", "en " + ", ".join(d["pilas"]) if d["pilas"] else "Ya estaba en orden", tenue("Para volver: onda archivos deshace"))
+    if a and a[0] == "busca" and len(a) > 1: hace.suelta("onda-archivos", "busca", " ".join(a[1:]))
+    elif a and a[0] in ("espacio", "papelera", "recientes", "favoritos"): hace.suelta("onda-archivos", a[0])
+    else:
+        r = os.path.abspath(os.path.expanduser(a[0] if a else "."))
+        if not os.path.exists(r): raise Mal("Esa carpeta no existe")
+        hace.suelta("onda-archivos", *([r] if os.path.isdir(r) else ["elige", r]))
+    print(verde("✓"), "Archivos")
+
+
+def sonido(a):
+    """sonido [auto | musica | cine | juegos | voz | normal]|Sonido envolvente y ecualizador"""
+    if not a: d = pieza("sonido.py", "mira"); return dame(d) or print("Sonido", "normal" if not d["si"] else {"mio": "a tu gusto"}.get(d["perfil"], d["perfil"]))
+    if a[0] not in ("auto", "musica", "cine", "juegos", "voz", "normal"): raise Mal("Son: auto, musica, cine, juegos, voz o normal")
+    pieza("sonido.py", *(("pon", '{"si": false}') if a[0] == "normal" else ("perfil", a[0]))); print(verde("✓"), "Sonido", a[0])
+
+
+def luces(a):
+    """luces [0 a 3] [COLOR] [fijo | respira | colores | destello]|Luces del teclado"""
+    d = pieza("notebook.py", "mira")["luz"]
+    if not d: raise Mal("Este teclado no tiene luces")
+    if not a: return dame(d) or print("Luces", d["nivel"], "de", d["max"])
+    C = {"rojo": "e2503a", "naranja": "ff8a3c", "amarillo": "ffd23c", "verde": "4fd06a", "celeste": "2fc8d8", "azul": "3b82ff", "morado": "8a5cff", "rosa": "ff4fb0", "blanco": "ffffff"}; n = None
+    for x in map(str.lower, a):
+        if re.fullmatch(r"\d", x): n = min(int(x), d["max"])
+        elif x in C or re.fullmatch(r"#?[0-9a-f]{6}", x): d["tono"] = C.get(x, x.lstrip("#"))
+        elif x in ("fijo", "respira", "colores", "destello"): d["modo"] = x
+        else: raise Mal(f"No conozco «{x}». Va: onda luces 3 azul respira")
+    n = n if n is not None else d["nivel"] or d["max"]
+    if corre("pkexec", "/usr/lib/onda/notebook.py", "luz", str(n), d["modo"], d["tono"], d["vel"]).returncode: raise Mal("No se pudo cambiar")
+    print(verde("✓"), "Luces")
+
+
+def musica(a):
+    """musica [ARCHIVO | sigue | antes | pausa | cual]|Tu música"""
+    import hace
+    M = {"sigue": "Next", "antes": "Previous", "pausa": "PlayPause", "cual": "cual"}
+    if len(a) == 1 and a[0] in M: return print(verde("✓"), hace.medios(M[a[0]]) if a[0] != "pausa" else hace.medios("Pause"))
+    if a:
+        r = [os.path.abspath(os.path.expanduser(x)) for x in a]
+        if not all(map(os.path.exists, r)): raise Mal("Ese archivo no existe")
+        hace.suelta("onda-musica", *r); return print(verde("✓"), "Sonando")
+    print(verde("✓"), hace.mimusica())
+
+
+def texto(a):
+    """texto FOTO|Lee lo que dice una foto"""
+    if not a or not os.path.isfile(os.path.expanduser(a[0])): raise Mal("Va: onda texto foto.jpg")
+    d = pieza("galeria.py", "texto", os.path.abspath(os.path.expanduser(a[0]))); dame(d) or print(d.get("texto") or "No encontré texto")
+
+
+def calcula(a):
+    """calcula CUENTA|Haz una cuenta: onda calcula 1250*3"""
+    import hace
+    if not a: raise Mal("Va: onda calcula 1250*3")
+    print(hace.cuenta(" ".join(a)).removeprefix("Da "))
+def cambio(a):
+    """cambio N DE A|Pasa de una moneda a otra: onda cambio 50 usd cop"""
+    import hace
+    if len(a) != 3 or not re.fullmatch(r"\d+(?:[.,]\d+)?", a[0]) or a[1].upper() not in hace.MONEDAS or a[2].upper() not in hace.MONEDAS: raise Mal("Va: onda cambio 50 usd cop. Conozco " + ", ".join(hace.MONEDAS).lower())
+    print(hace.moneda(float(a[0].replace(",", ".")), a[1].upper(), a[2].upper()))
+def alarma(a):
+    """alarma [HH:MM [diario | semana] [NOMBRE] | quita N]|Tus alarmas, o pon una"""
+    l = pieza("alarmas.py", "lista")["l"]
+    if len(a) == 2 and a[0] == "quita":
+        if not l: raise Mal("No tienes alarmas")
+        r = pieza("alarmas.py", "quita", l[numero(a[1], 1, len(l)) - 1]["id"]); return dame(r) or print(verde("✓"), "Alarma eliminada")
+    if a:
+        m = re.fullmatch(r"(\d{1,2}):(\d{2})", a[0])
+        if not m: raise Mal("Va: onda alarma 6:30 semana Colegio")
+        d = {"diario": list(range(7)), "semana": [0, 1, 2, 3, 4]}.get(a[1] if len(a) > 1 else ""); r = pieza("alarmas.py", "pon", json.dumps({"h": int(m[1]), "m": int(m[2]), "dias": d or [], "nombre": " ".join(a[2 if d else 1:])}))
+        return dame(r) or print(verde("✓"), f"Suena en {r['falta'] // 60} h y {r['falta'] % 60} min")
+    if dame(l): return
+    if not l: return print("No tienes alarmas")
+    tabla([(str(i + 1), f"{x['h']:02}:{x['m']:02}   " + ", ".join(filter(None, [x["nombre"], "todos los días" if len(x["dias"]) == 7 else " ".join("lun mar mié jue vie sáb dom".split()[d] for d in x["dias"]) or "una vez"])), "" if x["si"] else "apagada") for i, x in enumerate(l)])
+def clima(a):
+    """clima [mañana | CIUDAD]|El tiempo; con una ciudad, la deja puesta"""
+    import hace
+    if a and a != ["mañana"]:
+        l = pieza("clima.py", "busca", " ".join(a))["l"]
+        if not l: raise Mal("No encontré esa ciudad")
+        pieza("clima.py", "pon", str(l[0]["la"]), str(l[0]["lo"]), l[0]["n"])
+    d = pieza("clima.py", "trae"); dame(d) or print("Di tu ciudad: onda clima Bogotá" if d.get("sin") else hace.clima("mañana" if a == ["mañana"] else "hoy"))
+def agenda(a):
+    """agenda [AAAA-MM-DD [HH:MM] QUE | quita N]|Lo que viene en tu calendario"""
+    if len(a) >= 2 and re.fullmatch(r"\d{4}-\d\d-\d\d", a[0]):
+        h = a[1] if re.fullmatch(r"\d\d:\d\d", a[1]) else ""; r = pieza("calendario.py", "pon", json.dumps({"que": " ".join(a[2 if h else 1:]), "dia": a[0], "hora": h, "avisa": 60 if h else 0})); return dame(r) or print(verde("✓"), "Agendado")
+    l = pieza("calendario.py", "viene", "12")["l"]
+    if len(a) == 2 and a[0] == "quita":
+        x = l[numero(a[1], 1, len(l) or 1) - 1] if l else {}
+        if not x.get("id"): raise Mal("Eso no se puede quitar")
+        r = pieza("calendario.py", "quita", x["id"]); return dame(r) or print(verde("✓"), "Eliminado")
+    if a: raise Mal("Va: onda agenda 2027-01-15 15:30 Cita médica")
+    if dame(l): return
+    if not l: return print("No tienes nada en los próximos días")
+    tabla([(str(i + 1), f"{x['cae']}  {x['hora'] or '     '}  {x['que']}", "festivo" if x.get("festivo") else "") for i, x in enumerate(l)])
+def subtitulos(a):
+    """subtitulos [si/no]|Escribe en la pantalla lo que suene"""
+    r = pieza("subtitulos.py", "alterna" if not a else "prende" if si_no(a[0]) else "apaga"); dame(r) or print(verde("✓"), "Subtítulos puestos" if r["si"] else "Subtítulos quitados")
+def copias(a):
+    """copias [ahora]|Copia tus archivos en otro disco"""
+    if a == ["ahora"]:
+        for r in renglones("copias.py", "ahora"):
+            if r.get("error"): raise Mal(r["error"])
+            if r.get("fin"): print(verde("✓"), f"Copia lista: {r['archivos']} archivos nuevos o cambiados")
+        return
+    d = pieza("copias.py", "estado")
+    if dame(d): return
+    if not d.get("uuid"): return print("Elige el disco en Defensa, Copias de tus archivos")
+    print(f"En «{d['nombre']}»" + ("" if d["conectado"] else ", sin conectar") + ". " + (time.strftime("Última: %d/%m/%Y %H:%M", time.localtime(d["ultima"])) if d.get("ultima") else "Falta la primera"))
+def traduce(a):
+    """traduce TEXTO|Español a inglés o al revés, sin internet"""
+    if not a: raise Mal("Va: onda traduce buenos días")
+    r = subprocess.run(["/usr/bin/python3", "-I", f"{L}/traductor.py", "traduce", "solo", "en"], input=" ".join(a), capture_output=True, text=True, timeout=120)
+    try: d = json.loads(r.stdout.strip().splitlines()[-1])
+    except (ValueError, IndexError): raise Mal("El traductor no contestó") from None
+    if d.get("error"): raise Mal(d["error"])
+    dame(d) or print(d["t"])
+def android(a):
+    """android [abre | instala ARCHIVO.apk | quita APP | apaga | APP]|Las apps del celular en la PC"""
+    d = pieza("android.py", "estado")
+    if not a:
+        if dame(d): return
+        if not d["hay"]: raise Mal("Android no está instalado")
+        print("Android está " + ("despierto" if d["prendido"] else "dormido" if d["listo"] else "preparándose")); return tabla([(x["nombre"], x["id"]) for x in d["apps"] if not x["propia"]])
+    if a[0] == "instala" and len(a) > 1: r = pieza("android.py", "instala", os.path.abspath(os.path.expanduser(" ".join(a[1:]))), espera=520); return dame(r) or print(verde("✓"), "Instalada", r["instalada"]["nombre"])
+    if a == ["apaga"]: r = pieza("android.py", "apaga"); return dame(r) or print(verde("✓"), "Android apagado")
+    if a == ["abre"]: r = pieza("android.py", "completo", espera=320); return dame(r) or print(verde("✓"), "Android abierto")
+    from entiende import plano
+    q = a[0] == "quita" and len(a) > 1; n = plano(" ".join(a[1:] if q else a)); x = next((x for x in d["apps"] if n in (plano(x["nombre"]), x["id"].lower())), None) or next((x for x in d["apps"] if n in plano(x["nombre"])), None)
+    if not x: raise Mal("No tienes esa app de Android")
+    if q and not pregunta(f"¿Quito {x['nombre']}?"): return
+    r = pieza("android.py", "quita" if q else "abre", x["id"], espera=320); dame(r) or print(verde("✓"), "Quitada" if q else "Abierta", x["nombre"])
+def piensa(a):
+    """piensa [resume ARCHIVO | corrige | significa PALABRA | pregunta "TEXTO" CARPETA]|Resumir, corregir y buscar en tus archivos"""
+    if not a or a[0] not in ("resume", "corrige", "significa", "pregunta", "pantalla"): raise Mal("Va: onda piensa resume tarea.pdf")
+    if a[0] in ("resume", "pregunta") and len(a) > 1 and not a[-1].startswith("http"): a = [*a[:-1], os.path.abspath(os.path.expanduser(a[-1]))]
+    r = pieza("pensar.py", *a, espera=400); dame(r) or print(fuerte(r["titulo"]) + "\n" + r["texto"] + ("\n" + tenue("De " + ", ".join(map(os.path.basename, r["de"]))) if r.get("de") else ""))
+def lee(a):
+    """lee [TEXTO]|Lee en voz alta lo marcado o un texto"""
+    r = pieza("lector.py", "lee", *a, espera=1800); dame(r)
+def dicta(a):
+    """dicta|Escribe lo que digas, donde esté el cursor"""
+    r = pieza("lector.py", "dicta", espera=3600); dame(r)
+def convierte(a):
+    """convierte FORMATO ARCHIVO...|Pasa fotos, videos, música y documentos a otro formato"""
+    if len(a) < 2: raise Mal("Va: onda convierte pdf tarea.docx")
+    for r in renglones("convertir.py", "a", a[0].lower(), *map(os.path.abspath, a[1:])):
+        if "hecho" in r:
+            if r.get("error"): raise Mal(r["error"])
+            for f in r["hecho"]: print(verde("✓"), os.path.basename(f))
+def trabajo(a):
+    """trabajo [guarda NOMBRE | abre NOMBRE | esconde NOMBRE | borra NOMBRE]|Guarda y vuelve a abrir tus ventanas como estaban"""
+    if not a: l = pieza("ventanas.py", "lista"); return dame(l) or (tabla([(x["nombre"], ", ".join(x["apps"])) for x in l]) if l else print("Guarda el primero con: onda trabajo guarda Tareas"))
+    if len(a) < 2 or a[0] not in ("guarda", "abre", "esconde", "borra"): raise Mal("Va: onda trabajo guarda Tareas")
+    r = pieza("ventanas.py", a[0], " ".join(a[1:]), espera=60); dame(r) or print(verde("✓"), {"guarda": "Guardado", "abre": "Abierto", "esconde": "Escondido", "borra": "Borrado"}[a[0]], r.get("nombre", ""))
+def estudio(a):
+    """estudio [empieza [MIN DESCANSO VUELTAS] | para]|Concentración por vueltas, sin avisos"""
+    r = pieza("estudio.py", *(["concentra", *a[1:]] if a[:1] == ["empieza"] else ["para"] if a == ["para"] else ["estado"]))
+    dame(r) or print((f"Vuelta {r['va']['vuelta']} de {r['va']['de']}, {r['va']['fase']}" if r["va"] else "Sin concentración en marcha") + f". Hoy: {r['semana'][-1]['min']} minutos")
+def corre_en(a):
+    """corre JUEGO|¿Ese juego anda en Onda?"""
+    if not a: raise Mal("Va: onda corre gta v")
+    d = pieza("corre.py", " ".join(a))["l"]; dame(d) or (tabla([(x["nombre"], x["dice"]) for x in d]) if d else print("No encontré ese juego"))
+corre_en.__name__ = "corre"
+def rutina(a):
+    """rutina [NOMBRE]|Ver o correr tus rutinas de Esparki"""
+    d = pieza("rutinas.py", "lista")
+    if not a: return dame(d) or tabla([(x["nombre"], ", ".join(x["pasos"]), x["hora"]) for x in d])
+    r = pieza("rutinas.py", "texto", " ".join(a))
+    if not r: raise Mal("No hay una rutina con ese nombre")
+    pieza("rutinas.py", "corre", r["id"]); print(verde("✓"), r["nombre"])
+def firma(a):
+    """firma ARCHIVO.pdf|Firma o llena un PDF"""
+    if not a: raise Mal("Va: onda firma contrato.pdf")
+    subprocess.Popen(["onda-pdf", os.path.abspath(os.path.expanduser(" ".join(a)))], start_new_session=True, stderr=subprocess.DEVNULL)
+def video(a):
+    """video ARCHIVO...|Recorta y junta videos"""
+    subprocess.Popen(["onda-video", *(["\n".join(os.path.abspath(os.path.expanduser(x)) for x in a)] if a else [])], start_new_session=True, stderr=subprocess.DEVNULL)
+def fotos(a):
+    """fotos QUE|Busca fotos por lo que se ve en ellas"""
+    if not a: raise Mal("Va: onda fotos perro en la playa")
+    d = pieza("fotos_busca.py", "busca", " ".join(a)); dame(d) or print("\n".join(d["l"]) or "No encontré ninguna")
+def celular(a):
+    """celular [camara frente/atras | micro | pantalla | para camara/micro]|El celular como cámara o micrófono, por cable"""
+    d = pieza("celcam.py", *(a or ["estado"])); dame(d) or print((d["nombre"] + (", cámara puesta" if d["camara"] else "") + (", micrófono puesto" if d["micro"] else "")) if d["permiso"] else "Falta aceptar en el celular" if d["hay"] else "No hay un celular conectado por cable")
+def mira(a):
+    """mira|Pone o quita la mira en el centro de la pantalla"""
+    corre("gdbus", "call", "--session", "-d", "org.onda.Isla", "-o", "/org/onda/Isla", "-m", "org.onda.Isla.Mira")
+def responde(a):
+    """responde TEXTO|Contesta el último mensaje que llegó a la isla"""
+    if not a: raise Mal("Va: onda responde ya voy")
+    r = corre("gdbus", "call", "--session", "-d", "org.onda.Isla", "-o", "/org/onda/Isla", "-m", "org.onda.Isla.Contesta", " ".join(a)).stdout.strip()
+    if r in ("", "('',)"): raise Mal("No hay un mensaje reciente para contestar")
+    print(verde("✓"), "Enviado a", r[2:-3])
+def desbloqueo(a):
+    """desbloqueo [si|no]|Desbloquear la PC con tu celular emparejado"""
+    if a not in ([], ["si"], ["no"]): raise Mal("Va: onda desbloqueo si")
+    d = pieza("desbloquea.py", *(["todos", a[0]] if a else ["estado"]), espera=60); dame(d) or (tabla([(x["nombre"], "puede desbloquear" if x["si"] else "no puede") for x in d["equipos"]]) if d["equipos"] else print("No hay un celular emparejado"))
+def limpia(a):
+    """limpia [ya]|Quita lo que ya no sirve, sin tocar lo tuyo"""
+    d = pieza("limpia.py", "ahora" if a == ["ya"] else "mira", espera=400); dame(d) or (tabla([(x["dice"], f"{x['pesa'] / 1e6:.0f} MB") for x in d["l"]]), print(("Liberé" if a == ["ya"] else "Se pueden liberar"), f"{d['total'] / 1e6:.0f} MB" + ("" if a == ["ya"] else ". Hazlo con: onda limpia ya")))
+def proyecto(a):
+    """proyecto [TIPO NOMBRE]|Empieza un proyecto de programación"""
+    if len(a) < 2: d = pieza("proyecto.py", "tipos"); return dame(d) or tabla([(x["id"], x["dice"], x["sub"]) for x in d["tipos"]])
+    d = pieza("proyecto.py", "nuevo", a[0], " ".join(a[1:]), espera=200); dame(d) or print(verde("✓"), d["carpeta"], "\n  Para probarlo:", d["corre"])
+def barra(a):
+    """barra [pantallas si/no | carpeta RUTA | fondo N ARCHIVO]|La barra en cada pantalla, carpetas en ella y un fondo por pantalla"""
+    if a and (a[0] not in ("pantallas", "carpeta", "fondo") or len(a) != (3 if a[0] == "fondo" else 2)): raise Mal("Va: onda barra carpeta ~/Descargas")
+    r = pieza("barra.py", *(["estado"] if not a else ["todas", a[1]] if a[0] == "pantallas" else a), espera=90)
+    dame(r) or tabla([(f"Pantalla {p['n']}", f"{p['ancho']}x{p['alto']}, " + ("con barra" if p["barra"] else "sin barra")) for p in r["pantallas"]] + [("Carpetas", ", ".join(os.path.basename(c) for c in r["carpetas"]) or "ninguna")])
+def estilo(a):
+    """estilo [iconos | puntero | sonidos NOMBRE]|Iconos, puntero y sonidos"""
+    d = pieza("estilo.py", "estado")
+    if len(a) < 2: return dame(d) or tabla([(k, next((x["dice"] for x in d["temas"][t] if x["id"] == d[k]), d[k]), "Hay: " + ", ".join(x["dice"] for x in d["temas"][t])) for k, t in (("iconos", "iconos"), ("puntero", "punteros"), ("sonidos", "sonidos"))])
+    t = {"iconos": "iconos", "puntero": "punteros", "sonidos": "sonidos"}.get(a[0]); n = " ".join(a[1:]).lower(); x = next((x for x in d["temas"].get(t, []) if x["dice"].lower().startswith(n) or x["id"].lower() == n), None)
+    if not x: raise Mal("Eso no está instalado")
+    pieza("estilo.py", a[0], x["id"]); print(verde("✓"), x["dice"])
+def privada(a):
+    """privada [abre | cierra]|Tu carpeta cifrada"""
+    import getpass
+    d = pieza("privada.py", "estado")
+    if not a: return dame(d) or print("Abierta en " + d["carpeta"] if d["abierta"] else "Cerrada" if d["hay"] else "Aún no la creas. Hazlo en Defensa, Carpeta privada")
+    if a == ["cierra"]: d = pieza("privada.py", "cierra"); return dame(d) or print(verde("✓"), "Cerrada")
+    if a != ["abre"]: raise Mal("Va: onda privada abre")
+    r = subprocess.run(["/usr/bin/python3", "-I", f"{L}/privada.py", "abre"], input=getpass.getpass("Clave: ") + "\n", capture_output=True, text=True); d = json.loads(r.stdout)
+    if d.get("error"): raise Mal(d["error"])
+    dame(d) or print(verde("✓"), "Abierta en", d["carpeta"])
+def nota(a):
+    """nota [TEXTO]|Anota algo, o mira tus notas"""
+    if a: r = pieza("notas.py", "agrega", " ".join(a)); return dame(r) or print(verde("✓"), "Anotado")
+    l = pieza("notas.py", "lista")["l"]
+    if dame(l): return
+    if not l: return print("Aún no hay notas")
+    tabla([(x["titulo"][:50], x["resto"][:60]) for x in l[:20]])
+
+
+def portapapeles(a):
+    """portapapeles [N | texto | fija N | vacia | guarda si/no]|Lo que copiaste, o el texto de la pantalla"""
+    if a == ["texto"]:
+        r = pieza("portapapeles.py", "recoge", espera=240)
+        return dame(r) or (print(r["t"]) if r.get("t") else print("No copié nada"))
+    if a == ["vacia"]: r = pieza("portapapeles.py", "vacia"); return dame(r) or print(verde("✓"), "Vacié el portapapeles. Lo fijado sigue ahí")
+    if len(a) == 2 and a[0] == "guarda": s = si_no(a[1]); r = pieza("portapapeles.py", "guarda", "si" if s else "no"); return dame(r) or print(verde("✓"), "Guardo lo que copies" if s else "Ya no guardo lo que copies")
+    d = pieza("portapapeles.py", "lista"); l = d["l"]
+    if a:
+        x = l[numero(a[-1], 1, len(l) or 1) - 1] if l else None
+        if not x: raise Mal("No hay nada copiado")
+        if a[0] == "fija": r = pieza("portapapeles.py", "fija", x["id"], "si"); return dame(r) or print(verde("✓"), "Fijado")
+        r = pieza("portapapeles.py", "pon", x["id"]); return dame(r) or print(verde("✓"), "Copiado. Pégalo con Ctrl + V")
+    if dame(d): return
+    if not l: return print("No hay nada copiado" if d["guarda"] else "No estoy guardando lo que copias")
+    tabla([(str(i + 1), " ".join((x.get("t") or f"Imagen de {x['an']} × {x['al']}").split())[:90], "fijado" if x.get("fijo") else "") for i, x in enumerate(l[:20])])
+
+
+def ajustes(a):
+    """ajustes [guarda ARCHIVO | trae ARCHIVO]|Lleva tu Onda a otra PC en un archivo"""
+    if len(a) != 2 or a[0] not in ("guarda", "trae"): raise Mal("Va: onda ajustes guarda mi-onda.onda")
+    r = os.path.abspath(os.path.expanduser(a[1] if a[1].endswith(".onda") or a[0] == "trae" else a[1] + ".onda"))
+    if a[0] == "guarda" and os.path.exists(r) and not pregunta(f"{os.path.basename(r)} ya existe. ¿Lo reemplazo?"): return
+    d = pieza("cuenta.py", a[0], r); dame(d) or print(verde("✓"), f"Guardados en {r}" if a[0] == "guarda" else "Listo", *(["\nTe faltan: " + ", ".join(d["faltan"])] if d.get("faltan") else []))
+
+
+def punto(a):
+    """punto [crea NOTA | vuelve NOMBRE | borra NOMBRE]|Puntos para volver atrás si algo falla"""
+    def raiz(*o):
+        r = subprocess.run([*([] if os.geteuid() == 0 else ["sudo"]), f"{L}/puntos.py", *o], stdout=subprocess.PIPE, text=True)
+        try: d = json.loads(r.stdout.strip().splitlines()[-1])
+        except (ValueError, IndexError): raise Mal("No se pudo") from None
+        if isinstance(d, dict) and d.get("error"): raise Mal(d["error"])
+        return d
+    if a and a[0] == "crea": print("Guardando. El primero tarda varios minutos…"); raiz("crea", *a[1:]); return print(verde("✓"), "Punto guardado")
+    if len(a) == 2 and a[0] in ("vuelve", "borra"):
+        if not pregunta("¿Vuelvo el sistema a ese día? Tus archivos no se tocan, y la PC se reinicia" if a[0] == "vuelve" else "¿Borro ese punto?"): return
+        if a[0] == "vuelve": print("Volviendo. Puede tardar varios minutos; no apagues la PC…")
+        raiz(*a)
+        if a[0] == "borra": return print(verde("✓"), "Borrado")
+        print(verde("✓"), "Listo. La PC se reinicia ahora"); time.sleep(4); subprocess.run(["systemctl", "reboot"]); return
+    v = raiz("lista"); dame(v) or (tabla([(x["nombre"], x["nota"]) for x in v]) if v else print("Todavía no hay puntos. Guarda uno con: onda punto crea"))
+
+
+def equipo(a):
+    """equipo|Qué tiene esta PC"""
+    d = json.loads(corre("sh", f"{L}/equipo.sh").stdout)
+    dame(d) or tabla([(n, str(d[k]) or "no se sabe") for n, k in (("Equipo", "modelo"), ("Procesador", "cpu"), ("Gráfica", "gpu"), ("Driver NVIDIA", "driver"), ("Núcleo", "nucleo"), ("Mesa", "mesa"))])
+
+
+def esparki(a):
+    """esparki TEXTO|Pedirle algo a Esparki"""
+    from recado import Fallo, pide
+    if not a: raise Mal('Dile algo: onda esparki "abre Chrome"')
+    try: pide("org.onda.Esparki", "/org/onda/Esparki", "org.onda.Esparki", "Texto", " ".join(a))
+    except Fallo: raise Mal("Esparki no contestó") from None
+    print(verde("✓"), "Pedido")
+
+
+def actualiza(a):
+    """actualiza|Pone todo al día"""
+    if subprocess.run(["sudo", "apt", "update"]).returncode: raise Mal("No pude buscar actualizaciones")
+    r = subprocess.run(["sudo", "apt", "full-upgrade", *(["-y"] if SI else [])]).returncode
+    r = subprocess.run(["flatpak", "update", *(["-y"] if SI else [])]).returncode or r
+    # Y lo de Onda, que llega de su repositorio
+    mal = False
+    p = subprocess.Popen(["sudo", "/usr/lib/onda/nueva.py", "instala"], stdout=subprocess.PIPE, text=True)
+    for x in p.stdout:
+        d = json.loads(x); mal = mal or "error" in d
+        print(f"{rojo('✗')} {d['error']}" if "error" in d else f"{verde('✓')} Onda está al día" if d.get("nada") else f"{verde('✓')} Onda {d['version']} puesta. Reinicia para terminar" if d.get("fin") else "  " + (d.get("paso") or d.get("ojo", "")))
+    return p.wait() or r
+
+
+def ayuda(a=()):
+    """ayuda|Esta lista"""
+    if dame({f.__name__: f.__doc__.rsplit("|", 1)[1] for f in ORDENES}): return
+    print(fuerte("onda") + "  Todo Onda desde la terminal\n")
+    for f in ORDENES: u, d = f.__doc__.rsplit("|", 1); c, _, r = u.partition(" "); print(f"  {pinta('38;5;209', c.ljust(12))} {d}" + (f"\n  {' ' * 12} {tenue(r)}" if r else ""))
+    print(tenue("\nCon --json contesta para programas. Con --si no pregunta."))
+
+
+ORDENES = [android, modo, aspecto, piensa, lee, dicta, convierte, trabajo, estudio, privada, corre_en, rutina, firma, video, fotos, celular, desbloqueo, responde, mira, limpia, proyecto, estilo, barra, tema, animaciones, divide, escritorio, repisa, tareas, archivos, sonido, luces, musica, texto, portapapeles, calcula, cambio, alarma, nota, copias, traduce, subtitulos, clima, agenda, ajuste, ajustes, instala, quita, seguridad, analiza, red, comparte, servicios, juego, widgets, punto, equipo, esparki, actualiza, ayuda]
+sys.stdout.reconfigure(line_buffering=True)   # al mandarlo a otro programa, cada renglon sale al momento
+a = sys.argv[1:]; JSON = "--json" in a; SI = "--si" in a or "-y" in a; a = [x for x in a if x not in ("--json", "--si", "-y")]
+if __name__ == "__main__":
+    f = {o.__name__: o for o in ORDENES}.get(a[0] if a else "ayuda", ayuda if a and a[0] in ("-h", "--help") else None)
+    try:
+        if not f: raise Mal(f"No conozco «{a[0]}». Mira todo con: onda ayuda")
+        sys.exit(f(a[1:]) or 0) if f in (analiza, juego, actualiza) else f(a[1:])
+    except KeyboardInterrupt: print(); sys.exit(130)
+    except BrokenPipeError: os._exit(0)
+    except Mal as e: print(json.dumps({"error": str(e)}, ensure_ascii=False) if JSON else f"{rojo('✗')} {e}", file=sys.stderr); sys.exit(1)
+    except Exception as e:
+        if type(e).__name__ not in ("NoPude", "Fallo"): raise
+        print(f"{rojo('✗')} {e}", file=sys.stderr); sys.exit(1)

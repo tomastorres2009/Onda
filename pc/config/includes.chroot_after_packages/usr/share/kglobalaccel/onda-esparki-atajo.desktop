@@ -1,0 +1,5 @@
+[Desktop Entry]
+Type=Application
+Name=Hablar con Esparki
+Exec=dbus-send --session --type=method_call --dest=org.onda.Esparki /org/onda/Esparki org.onda.Esparki.Escucha
+X-KDE-Shortcuts=Meta+Space

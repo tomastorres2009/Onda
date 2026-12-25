@@ -1,0 +1,5 @@
+[Desktop Entry]
+Type=Application
+Name=Tareas
+Exec=onda-tareas
+X-KDE-Shortcuts=Ctrl+Shift+Esc
