@@ -1,0 +1,22 @@
+# Trae a este repositorio una imagen ya armada y probada en otro, sin volver a armarla.
+name: Traer una imagen ya probada
+on:
+  workflow_dispatch:
+    inputs:
+      de: { description: "Repositorio de donde sale", default: "tomastorres2009/prueva" }
+      corrida: { description: "Número de la corrida que la armó", default: "51854019464" }
+      nombre: { description: "Nombre del archivo", default: "onda-0.16-iso" }
+permissions: { contents: read, actions: read }
+jobs:
+  traer:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env: { GH_TOKEN: "${{ github.token }}", DE: "${{ inputs.de }}", CORRIDA: "${{ inputs.corrida }}", NOMBRE: "${{ inputs.nombre }}" }
+    steps:
+      - name: Bajar y comprobar
+        run: |
+          df -h / /mnt; sudo mkdir -p /mnt/s; sudo chown "$USER" /mnt/s; cd /mnt/s
+          gh run download "$CORRIDA" --repo "$DE" -n "$NOMBRE" --dir .
+          sha256sum -c ./*.sha256; ls -la
+      - uses: actions/upload-artifact@v4
+        with: { name: "${{ inputs.nombre }}", path: /mnt/s, compression-level: 0, retention-days: 90, if-no-files-found: error }
