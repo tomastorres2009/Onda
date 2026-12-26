@@ -4,13 +4,13 @@ Sistema operativo de Tomás Torres para la PC, con la manera de usar de Windows 
 
 ![Escritorio de Onda](web/escritorio.jpg)
 
-**Versión actual: 0.18**
+**Versión actual: 0.20**
 
 ## Instalar en la PC
 
 **[Sigue la guía paso a paso](INSTALAR.md)**. Estas son las descargas:
 
-1. La imagen: [onda-0.18-iso](https://github.com/tomastorres2009/Onda/actions/runs/51939410464/artifacts/17908622792) (7,40 GB). Pide entrar a GitHub y el enlace vence el 26 de marzo de 2027. No la descomprimas.
+1. La imagen: [onda-0.20-iso](https://github.com/tomastorres2009/Onda/actions/runs/51974419933/artifacts/17921659155) (7,40 GB). Pide entrar a GitHub y el enlace vence el 26 de marzo de 2027. No la descomprimas.
 2. [PrepararOnda.exe](descargas/PrepararOnda.exe), para abrirlo en Windows. Instala con USB o directo desde el disco, sin borrar Windows.
 
 ## Celular

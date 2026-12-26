@@ -10,6 +10,10 @@ cp /usr/share/onda/bloqueo/*.qml "${K%/*}/"
 # Lo copiado lo maneja el Portapapeles de Onda; el de KDE haría lo mismo dos veces (y con el mismo atajo).
 C=/usr/share/plasma/plasmoids/org.kde.plasma.clipboard/metadata.json
 [ ! -e "$C" ] || dpkg-divert --quiet --local --rename --divert /usr/share/onda/clipboard.json.kde --add "$C"
+# Windows + E, Windows + Esc y Windows + punto son de Archivos, Tareas y Emojis: los programas de KDE que hacen lo mismo no los agarran
+for k in org.kde.dolphin org.kde.plasma-systemmonitor org.kde.plasma.emojier; do
+  A=/usr/share/kglobalaccel/$k.desktop; [ ! -e "$A" ] && [ ! -L "$A" ] || dpkg-divert --list "$A" | grep -q . || dpkg-divert --quiet --local --rename --divert "/usr/share/onda/atajos-kde/$k.desktop" --add "$A"
+done
 # Frecuencia: su acceso es onda-frecuencia.desktop; el que trae el paquete se aparta para que no salga dos veces.
 F=/usr/share/applications/frecuencia.desktop
 dpkg-divert --list "$F" | grep -q . || dpkg-divert --quiet --local --rename --divert /usr/share/onda/frecuencia.desktop.paquete --add "$F"
@@ -33,6 +37,8 @@ if [ -x /usr/bin/waydroid ]; then
   ufw allow in on waydroid0 to any port 53 >/dev/null 2>&1 || true; ufw allow in on waydroid0 to any port 67 proto udp >/dev/null 2>&1 || true
   ufw route allow in on waydroid0 >/dev/null 2>&1 || true
 fi
+# Ver la PC en el celular: su puerta, solo para la red de la casa (y solo contesta mientras este prendido)
+for r in 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16; do ufw allow proto tcp from $r to any port 47801 >/dev/null 2>&1 || true; done
 # Al conectar una memoria avisa la isla: el cuadro de discos de KDE sigue en la bandeja, pero no se abre solo encima de todo
 D=/usr/share/plasma/plasmoids/org.kde.plasma.devicenotifier/contents/config/main.xml
 [ ! -f $D ] || sed -i '/name="popupOnNewDevice"/,/<\/entry>/s/<default>true/<default>false/' $D

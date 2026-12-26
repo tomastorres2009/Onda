@@ -1,4 +1,4 @@
-# Instalar Onda 0.18 en tu ASUS TUF A15
+# Instalar Onda 0.20 en tu ASUS TUF A15
 
 Hecha para el modelo FA506NFR, que solo tiene gráfica NVIDIA (RTX 2050). Windows no se borra: Onda queda al lado y tú eliges al encender.
 
@@ -60,9 +60,14 @@ Desde ahí, al encender sale un menú. Onda entra sola a los pocos segundos. Par
 | --- | --- |
 | La pantalla queda negra al probar | Mantén apretado el botón de encendido, prende otra vez, abre Onda y elige **Onda con gráficos básicos** |
 | Ya instalada, no llega al escritorio | Apágala y préndela. Al tercer intento entra sola sin NVIDIA, y si no, con gráficos básicos |
+| Ya instalada, algo quedó mal | Al encender, entra a **Más opciones de Onda** y elige la que dice **para reparar**. Sale un menú en español y tus archivos no se tocan |
 | No hay wifi | Onda prueba sola con el otro núcleo y te avisa. También está en **Bienvenida, Drivers y núcleo** |
 | El brillo no cambia | **Ajustes, Pantalla y sonido, El brillo no cambia** |
 | Quieres mandar lo que falla | **Revisar mi equipo, Ver código**. Léelo con la cámara del celular y copia el texto |
+
+## Los primeros minutos
+
+Abre **Bienvenida** y toca **¿Vienes de Windows?**. Ahí está dónde quedó cada cosa y las teclas que ya te sabes. En Inicio también puedes escribir el nombre de siempre, como «panel de control» o «Paint».
 
 ## Sobre dormir la PC
 

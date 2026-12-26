@@ -84,13 +84,21 @@ def esconde_lo_que_abra(segundos=15):
     s = ("org.kde.KWin", "/Scripting", "org.kde.kwin.Scripting"); llama(*s, "unloadScript", "esparki-debajo"); llama(*s, "loadScript", f, "esparki-debajo"); llama(*s, "start")
 
 
+def pagina(app, como):
+    """Una pagina de Ajustes o una herramienta, tambien por su nombre de Windows: «abre el panel de control»."""
+    r = corre("/usr/bin/python3", "-I", "/usr/lib/onda/busca.py", como, app)
+    try: return f"Abriendo {json.loads(r.stdout)['abre']}" if r.returncode == 0 else ""
+    except (ValueError, KeyError): return ""
 def abrir(app):
     a = busca_app(app)
+    if not a or plano(a["nombre"]) != plano(app):
+        if d := pagina(app, "exacto"): return d
     if a:
         suelta("gtk-launch", a["id"]) if shutil.which("gtk-launch") else suelta("kioclient", "exec", a["ruta"])
         return f"Abriendo {a['nombre']}"
     if plano(app) in ("youtube", "gmail", "netflix", "drive", "maps"):
         abre_web({"gmail": "https://mail.google.com", "drive": "https://drive.google.com", "maps": "https://maps.google.com"}.get(plano(app), f"https://www.{plano(app)}.com")); return f"Abriendo {app}"
+    if d := pagina(app, "abre"): return d
     raise NoPude(f"No encontré {app} en tu PC. Di «instala {app}» y la busco")
 
 
@@ -396,6 +404,10 @@ def traduce(texto, a="en"):
     suelta("onda-traductor", texto); return d["t"]
 def traducir_pantalla(): suelta("onda-traductor", "pantalla"); return "Marca lo que quieres traducir"
 def leer_qr(): suelta("onda-camara", "qr"); return "Muéstrame el código"
+def remoto(si):
+    # Prenderlo deja ver toda la pantalla: por voz solo se abre la pagina, y lo prende la persona. Apagarlo si se puede de una.
+    if si: suelta("onda-ajustes", "red"); return "Préndelo en esta página y lee el código con el celular"
+    _pieza("ventanal.py", "apaga"); return "Ya nadie puede ver tu pantalla"
 def subtitulos(si): _pieza("subtitulos.py", "prende" if si else "apaga"); return "Subtítulos puestos" if si else "Subtítulos quitados"
 def aspecto(cual):
     if cual != "hora": _pieza("aspecto.py", "solo", "no")
@@ -618,7 +630,7 @@ FORMA = {
     "fondo": {"cual": uno(*FONDOS)}, "ventana": {"que": uno(*ATAJOS)}, "ayuda": {},
     "alarma": {"h": entero(0, 23), "m": entero(0, 59), "dias?": lambda x: isinstance(x, list) and len(x) <= 7 and all(isinstance(d, int) and 0 <= d < 7 for d in x)}, "alarmas": {}, "clima": {"cuando?": uno("hoy", "mañana")}, "agenda": {"cuando?": uno("hoy", "mañana", "viene", "festivo")}, "agendar": {"que": texto, "dia": lambda x: isinstance(x, str) and bool(re.fullmatch(r"\d{4}-\d\d-\d\d", x)), "hora?": lambda x: isinstance(x, str) and bool(re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", x))}, "grabar": {}, "pensar": {"que": uno("resume", "corrige", "significa", "pantalla", "pregunta"), "dato?": texto}, "leer": {}, "dictar": {}, "trabajo": {"que": uno("guarda", "abre", "esconde"), "nombre": texto}, "barra": {"que": uno("pantallas", "carpeta"), "cual?": uno("descargas", "documentos", "fotos", "imagenes")}, "estudiar": {"si": si_no}, "abrir_en": {"app": uno("horario", "pizarra", "escanear")}, "aspecto": {"cual": uno("claro", "oscuro", "hora")}, "android": {"que": uno("apaga", "completo")}, "subtitulos": {"si": si_no}, "traduce": {"texto": texto, "a?": uno("en", "es")}, "traducir_pantalla": {}, "leer_qr": {}, "moneda": {"n": entero(0, 1e13), "de": uno(*MONEDAS), "a": uno(*MONEDAS)},
     "temporizador": {"min": entero(0.05, 1440)}, "recuerda": {"que": texto, "min": entero(0.5, 10080)}, "calla": {},
-    "luego": {"que": uno("apaga", "suspende", "reinicia", "nada"), "min": entero(0, 1440)}, "despierta": {"min": entero(0, 1440)}, "grafica": {"que": uno("mixta", "nvidia", "integrada")}, "arregla": {"que": uno("internet", "sonido", "bluetooth", "impresora", "escritorio", "programas", "brillo")}, "herramienta": {"que": uno("usb", "escaner")}, "color": {}, "emojis": {},
+    "luego": {"que": uno("apaga", "suspende", "reinicia", "nada"), "min": entero(0, 1440)}, "despierta": {"min": entero(0, 1440)}, "remoto": {"si": lambda x: isinstance(x, bool)}, "grafica": {"que": uno("mixta", "nvidia", "integrada")}, "arregla": {"que": uno("internet", "sonido", "bluetooth", "impresora", "escritorio", "programas", "brillo")}, "herramienta": {"que": uno("usb", "escaner")}, "color": {}, "emojis": {},
 }
 
 
