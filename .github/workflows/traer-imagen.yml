@@ -4,8 +4,8 @@ on:
   workflow_dispatch:
     inputs:
       de: { description: "Repositorio de donde sale", default: "tomastorres2009/prueva" }
-      corrida: { description: "Número de la corrida que la armó", default: "51854019464" }
-      nombre: { description: "Nombre del archivo", default: "onda-0.16-iso" }
+      corrida: { description: "Número de la corrida que la armó", default: "51903292213" }
+      nombre: { description: "Nombre del archivo", default: "onda-0.17-iso" }
 permissions: { contents: read, actions: read }
 jobs:
   traer:
