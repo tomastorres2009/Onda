@@ -1,0 +1,75 @@
+# Parte la imagen en 15 pedazos de unos 500 MB. El enlace de descarga de GitHub vence a los 10 minutos:
+# si el internet se corta despues de eso, el navegador ya no puede seguir y hay que empezar de cero.
+name: Partir la imagen en pedazos
+on:
+  workflow_dispatch:
+    inputs:
+      corrida: { description: "Corrida de este repositorio donde esta la imagen", default: "51974419933" }
+      version: { description: "Version", default: "0.20" }
+permissions: { contents: read, actions: read }
+env: { GH_TOKEN: "${{ github.token }}", V: "${{ inputs.version }}", CORRIDA: "${{ inputs.corrida }}" }
+jobs:
+  partir:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - name: Bajar, comprobar y partir
+        run: |
+          set -e; sudo mkdir -p /mnt/s; sudo chown "$USER" /mnt/s; cd /mnt/s; df -h / /mnt
+          gh run download "$CORRIDA" --repo "$GITHUB_REPOSITORY" -n "onda-$V-iso" --dir .
+          sha256sum -c ./*.sha256; ISO=$(ls ./*.iso); H=$(cut -c1-64 ./*.sha256); ls -la
+          for i in $(seq 15); do n=$(printf %02d "$i"); mkdir -p "p/$n"; split -n "$i/15" "$ISO" > "p/$n/onda-$V-$n.parte"; (cd "p/$n"; sha256sum "onda-$V-$n.parte" > "onda-$V-$n.parte.sha256"; echo "$H  onda-$V.iso" > "onda-$V.iso.sha256"); done
+          test "$(cat $(for i in $(seq -w 15); do echo "p/$i/onda-$V-$i.parte"; done) | sha256sum | cut -c1-64)" = "$H" && echo "juntos dan la misma imagen"; rm "$ISO"; ls -la p/*
+      - uses: actions/upload-artifact@v4
+        with: { name: "onda-${{ inputs.version }}-parte-01-de-15", path: /mnt/s/p/01, compression-level: 0, retention-days: 90, if-no-files-found: error }
+      - uses: actions/upload-artifact@v4
+        with: { name: "onda-${{ inputs.version }}-parte-02-de-15", path: /mnt/s/p/02, compression-level: 0, retention-days: 90, if-no-files-found: error }
+      - uses: actions/upload-artifact@v4
+        with: { name: "onda-${{ inputs.version }}-parte-03-de-15", path: /mnt/s/p/03, compression-level: 0, retention-days: 90, if-no-files-found: error }
+      - uses: actions/upload-artifact@v4
+        with: { name: "onda-${{ inputs.version }}-parte-04-de-15", path: /mnt/s/p/04, compression-level: 0, retention-days: 90, if-no-files-found: error }
+      - uses: actions/upload-artifact@v4
+        with: { name: "onda-${{ inputs.version }}-parte-05-de-15", path: /mnt/s/p/05, compression-level: 0, retention-days: 90, if-no-files-found: error }
+      - uses: actions/upload-artifact@v4
+        with: { name: "onda-${{ inputs.version }}-parte-06-de-15", path: /mnt/s/p/06, compression-level: 0, retention-days: 90, if-no-files-found: error }
+      - uses: actions/upload-artifact@v4
+        with: { name: "onda-${{ inputs.version }}-parte-07-de-15", path: /mnt/s/p/07, compression-level: 0, retention-days: 90, if-no-files-found: error }
+      - uses: actions/upload-artifact@v4
+        with: { name: "onda-${{ inputs.version }}-parte-08-de-15", path: /mnt/s/p/08, compression-level: 0, retention-days: 90, if-no-files-found: error }
+      - uses: actions/upload-artifact@v4
+        with: { name: "onda-${{ inputs.version }}-parte-09-de-15", path: /mnt/s/p/09, compression-level: 0, retention-days: 90, if-no-files-found: error }
+      - uses: actions/upload-artifact@v4
+        with: { name: "onda-${{ inputs.version }}-parte-10-de-15", path: /mnt/s/p/10, compression-level: 0, retention-days: 90, if-no-files-found: error }
+      - uses: actions/upload-artifact@v4
+        with: { name: "onda-${{ inputs.version }}-parte-11-de-15", path: /mnt/s/p/11, compression-level: 0, retention-days: 90, if-no-files-found: error }
+      - uses: actions/upload-artifact@v4
+        with: { name: "onda-${{ inputs.version }}-parte-12-de-15", path: /mnt/s/p/12, compression-level: 0, retention-days: 90, if-no-files-found: error }
+      - uses: actions/upload-artifact@v4
+        with: { name: "onda-${{ inputs.version }}-parte-13-de-15", path: /mnt/s/p/13, compression-level: 0, retention-days: 90, if-no-files-found: error }
+      - uses: actions/upload-artifact@v4
+        with: { name: "onda-${{ inputs.version }}-parte-14-de-15", path: /mnt/s/p/14, compression-level: 0, retention-days: 90, if-no-files-found: error }
+      - uses: actions/upload-artifact@v4
+        with: { name: "onda-${{ inputs.version }}-parte-15-de-15", path: /mnt/s/p/15, compression-level: 0, retention-days: 90, if-no-files-found: error }
+  revisa:
+    needs: partir
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - run: git config --global core.protectNTFS false
+      - uses: actions/checkout@v4
+        with: { ref: main, sparse-checkout: windows }
+      - name: Compilar
+        shell: pwsh
+        run: |
+          & "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /codepage:65001 /target:winexe /optimize+ /out:PrepararOnda.exe /win32manifest:windows\app.manifest /win32icon:windows\onda.ico /r:System.dll /r:System.Core.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll /r:System.Management.dll windows\Preparar.cs windows\SinUsb.cs
+          if ($LASTEXITCODE) { exit 1 }
+      - name: Bajar los pedazos tal como los baja una persona
+        shell: bash
+        run: |
+          mkdir d; gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?per_page=50" --jq '.artifacts[]|select(.name|test("parte"))|"\(.id) \(.name)"' | sort -k2 | while read -r id n; do gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "d/$n.zip"; done; ls -la d
+      - name: Que PrepararOnda los junte
+        shell: pwsh
+        run: |
+          function Va($x) { Remove-Item prueba.txt -ea 0; $p = Start-Process .\PrepararOnda.exe -ArgumentList '--revisa',"$pwd\d\$x" -Wait -PassThru; Get-Content prueba.txt | Write-Host; $p.ExitCode }
+          if ((Va "onda-$env:V-parte-06-de-15.zip") -ne 0) { exit 1 }
+          Move-Item "d\onda-$env:V-parte-09-de-15.zip" .; if ((Va "onda-$env:V-parte-01-de-15.zip") -ne 3) { exit 1 }; exit 0

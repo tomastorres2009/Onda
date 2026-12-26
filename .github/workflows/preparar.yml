@@ -40,6 +40,13 @@ jobs:
           # Se comprueba por fuera, leyendo el disco otra vez
           $f = [IO.File]::Open("\\.\PhysicalDrive$($d.Number)", 'Open', 'Read', 'ReadWrite'); $r = New-Object byte[] (64MB); $k = 0; while ($k -lt $r.Length) { $k += $f.Read($r, $k, 1MB) }; $f.Close()
           $g = [BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash($r)).Replace('-','').ToLower(); if ($g -ne $h) { Write-Host "distinto"; exit 1 }; Write-Host "igual por fuera"
+          # La misma imagen en 5 pedazos escribe exactamente lo mismo; si falta o se daña uno, no toca nada
+          mkdir ped | Out-Null; $t = [int](64MB / 5); foreach ($i in 1..5) { $z = "$pwd\z$i"; mkdir $z | Out-Null; $fin = if ($i -eq 5) { 64MB - 1 } else { $i * $t - 1 }; [IO.File]::WriteAllBytes("$z\onda-p-0$i.parte", $b[(($i - 1) * $t)..$fin]); (Get-FileHash "$z\onda-p-0$i.parte").Hash.ToLower() | Out-File "$z\onda-p-0$i.parte.sha256" -Encoding ascii; "$h  onda-p.iso" | Out-File "$z\onda-p.iso.sha256" -Encoding ascii; [IO.Compression.ZipFile]::CreateFromDirectory($z, "$pwd\ped\onda-p-parte-0$i-de-05.zip", 'NoCompression', $false) }
+          Clear-Disk -Number $d.Number -RemoveData -RemoveOEM -Confirm:$false -ea 0; if ((Va 'ped\onda-p-parte-03-de-05.zip' $d.Number) -ne 0) { exit 1 }
+          $f = [IO.File]::Open("\\.\PhysicalDrive$($d.Number)", 'Open', 'Read', 'ReadWrite'); $k = 0; while ($k -lt $r.Length) { $k += $f.Read($r, $k, 1MB) }; $f.Close()
+          $g = [BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash($r)).Replace('-','').ToLower(); if ($g -ne $h) { Write-Host "distinto en pedazos"; exit 1 }; Write-Host "igual por fuera, en pedazos"
+          $z = [IO.File]::ReadAllBytes("$pwd\ped\onda-p-parte-02-de-05.zip"); $z[5MB] = $z[5MB] -bxor 255; [IO.File]::WriteAllBytes("$pwd\ped\onda-p-parte-02-de-05.zip", $z); if ((Va 'ped\onda-p-parte-01-de-05.zip' $d.Number) -ne 3) { exit 1 }
+          Remove-Item ped\onda-p-parte-04-de-05.zip; if ((Va 'ped\onda-p-parte-01-de-05.zip' $d.Number) -ne 3) { exit 1 }
           # Nunca el disco del sistema
           if ((Va 'onda-p.zip' (Get-Disk | ? IsBoot).Number) -eq 0) { exit 1 }
           # Una descarga dañada no llega a la USB
