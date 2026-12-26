@@ -7,6 +7,12 @@ apt() { apt-get -y -o DPkg::Lock::Timeout=120 "$@"; }
 falla() { echo "error: $1"; exit 1; }
 # Un nucleo sin el driver de NVIDIA dejaria la pantalla en negro.
 sin_nvidia() { dpkg -s nvidia-open >/dev/null 2>&1 && ! find "/lib/modules/$1" -name 'nvidia.ko*' 2>/dev/null | grep -q .; }
+# Le pide a la placa que acepte la llave de esta PC, con el numero que la persona va a escribir en la pantalla azul. Esa pantalla dura
+# diez segundos de fabrica y, si nadie toca nada, el pedido se pierde: aca espera lo que haga falta.
+pide_llave() {
+  t=$(mktemp) || return 1; mokutil --generate-hash="$1" > "$t" 2>/dev/null && mokutil --import /var/lib/dkms/mok.pub --hash-file "$t" >/dev/null 2>&1; r=$?; rm -f "$t"
+  mokutil --timeout -1 >/dev/null 2>&1; return $r
+}
 case "${1:-}" in
 nucleo-juegos)
   # Al deshacer, el repositorio se deja vacio (inactivo) en vez de borrarse.
@@ -31,6 +37,7 @@ nucleo-juegos)
     nuevos=$(lista | grep -vxF "$antes"); if [ -n "$nuevos" ]; then apt purge $nuevos >>"$L" 2>&1; fi
     apaga; falla "XanMod todavía no va con tu driver de NVIDIA. No cambié nada"
   fi
+  /usr/lib/onda/nucleo.sh usa juegos >/dev/null
   echo "listo: XanMod $v instalado. Se usa la próxima vez que enciendas" ;;
 mesa-nueva)
   L=/var/log/onda-mesa.log; F=/etc/apt/sources.list.d/onda-mesa.list
@@ -65,7 +72,39 @@ nucleo-nuevo)
     [ "$v" = "$viejo" ] && falla "No se pudo bajar el núcleo. No cambié nada"
     falla "El núcleo nuevo todavía no va con tu driver de NVIDIA. No cambié nada"
   fi
+  apt-mark manual "linux-image-$viejo" >/dev/null 2>&1; /usr/lib/onda/nucleo.sh usa nuevo >/dev/null || falla "Quedó instalado, pero no pude ponerlo de primero"
   echo "listo: Núcleo $v instalado. Se usa la próxima vez que enciendas" ;;
+usa-estable|usa-nuevo|usa-juegos)
+  echo "fase: Cambiando el menú de encendido"; v=$(/usr/lib/onda/nucleo.sh usa "${1#usa-}") || falla "Ese núcleo no está instalado"
+  echo "listo: Se usa el núcleo $v la próxima vez que enciendas" ;;
+brillo-otro)
+  # Quien maneja la luz de la pantalla lo decide el nucleo. Cada vez se pasa al siguiente modo; despues del ultimo, como venia.
+  [ -d /run/live ] && falla "Primero instala Onda"; F=/etc/default/grub.d/zy-onda-brillo.cfg; echo "fase: Cambiando quién maneja la luz"
+  case "$(sed -n 's/.*acpi_backlight=\([a-z_]*\).*/\1/p' "$F" 2>/dev/null)" in "") n=native; k=1;; native) n=nvidia_wmi_ec; k=2;; nvidia_wmi_ec) n=video; k=3;; video) n=vendor; k=4;; *) n=;; esac
+  if [ -n "$n" ]; then mkdir -p /etc/default/grub.d; printf '# Onda: «El brillo no cambia». Se puede borrar.\nGRUB_CMDLINE_LINUX_DEFAULT="$GRUB_CMDLINE_LINUX_DEFAULT acpi_backlight=%s"\n' "$n" > "$F"; else rm -f "$F"; fi
+  update-grub >/dev/null 2>&1 || { rm -f "$F"; falla "No pude cambiar el menú de encendido"; }
+  if [ -n "$n" ]; then echo "listo: Reinicia para probar la forma $k de 4"; else echo "listo: Probé las cuatro. Al reiniciar queda como venía"; fi ;;
+firma-nvidia)
+  # Secure Boot solo deja entrar drivers firmados. Se crea una llave propia de esta PC (la que venia es igual en todas las copias de Onda),
+  # se firman con ella y se pide a la placa que la acepte. La persona lo confirma al encender, con el numero que sale aca.
+  command -v mokutil >/dev/null || falla "Falta mokutil"; [ -d /run/live ] && falla "Primero instala Onda"
+  L=/var/log/onda-firma.log; echo "fase: Creando la llave de esta PC"; cd /var/lib/dkms || falla "No encontré los drivers"
+  [ -e .onda-propia ] || { mv -f mok.key mok.key.vieja 2>/dev/null; mv -f mok.pub mok.pub.vieja 2>/dev/null; dkms generate_mok >"$L" 2>&1 && [ -s mok.key ] || { mv -f mok.key.vieja mok.key; mv -f mok.pub.vieja mok.pub; falla "No pude crear la llave"; }; rm -f mok.key.vieja mok.pub.vieja; chmod 600 mok.key; : > .onda-propia; }
+  for k in $(ls /lib/modules); do [ -e "/boot/vmlinuz-$k" ] || continue; echo "fase: Firmando los drivers del núcleo ${k%%+*}, tarda unos minutos"
+    dkms status 2>/dev/null | sed -n 's#^\([^/]*\)/\([^,]*\), .*#\1/\2#p' | sort -u | while read -r m; do dkms build "$m" -k "$k" --force >>"$L" 2>&1 && dkms install "$m" -k "$k" --force >>"$L" 2>&1; done
+    f=$(modinfo -k "$k" -n nvidia 2>/dev/null) && [ -n "$(modinfo -F sig_id "$f" 2>/dev/null)" ] || falla "No se pudieron firmar. No cambié la placa"
+    update-initramfs -u -k "$k" >>"$L" 2>&1; done
+  P=$(tr -dc 1-9 < /dev/urandom | head -c 8); pide_llave "$P" || falla "La placa no aceptó la llave. Apaga Secure Boot en la BIOS"
+  mkdir -p /etc/onda; printf '%s\n' "$P" > /etc/onda/numero-firma; chmod 644 /etc/onda/numero-firma; rm -f /var/lib/onda/firma-veces
+  echo "listo: Anota este número: $P. Reinicia y en la pantalla azul elige Enroll MOK, Continue, Yes, y escríbelo" ;;
+firma-repite)
+  # En cada encendido, si quedo un numero sin usar: o la placa ya acepto la llave, y se olvida; o se siguio de largo, y se vuelve a pedir.
+  N=/etc/onda/numero-firma; K=/var/lib/dkms/mok.pub; [ -s "$N" ] && [ -s "$K" ] && command -v mokutil >/dev/null || exit 0
+  case "$(mokutil --test-key "$K" 2>/dev/null)" in *"already enrolled"*) rm -f "$N";; *"not enrolled"*)
+    # Con Secure Boot apagado ya no hace falta, y tampoco se insiste mas de dos veces: cada pedido frena el encendido en la pantalla azul.
+    v=$(cat /var/lib/onda/firma-veces 2>/dev/null || echo 0); mkdir -p /var/lib/onda
+    if [ "$v" -lt 2 ] && mokutil --sb-state 2>/dev/null | grep -q enabled; then pide_llave "$(cat "$N")" && echo $((v + 1)) > /var/lib/onda/firma-veces; else rm -f "$N"; fi ;;
+  esac; exit 0 ;;
 quita-oficina) apt purge 'libreoffice-*' >/dev/null 2>&1 || falla "No se pudo quitar"; echo "listo: LibreOffice quitado" ;;
 quita-programar) apt purge docker.io docker-cli docker-compose openjdk-21-jdk-headless esptool postgresql-client code >/dev/null 2>&1 || falla "No se pudo quitar"; echo "listo: Herramientas de programar quitadas" ;;
 quita-firefox) apt purge firefox-esr firefox-esr-l10n-es-ar >/dev/null 2>&1 || falla "No se pudo quitar"; echo "listo: Firefox quitado" ;;

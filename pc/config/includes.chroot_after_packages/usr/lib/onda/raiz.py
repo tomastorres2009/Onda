@@ -115,6 +115,7 @@ def nocomparte(n):
     del d[n]; pon_red(d)
 
 
+
 a = sys.argv[1:]
 if len(a) != 2: mal("uso")
 if a[0] == "hora" and a[1] in ("si", "no"): corre("timedatectl", "set-ntp", "true" if a[1] == "si" else "false")

@@ -1,0 +1,73 @@
+# Instalar Onda 0.18 en tu ASUS TUF A15
+
+Hecha para el modelo FA506NFR, que solo tiene gráfica NVIDIA (RTX 2050). Windows no se borra: Onda queda al lado y tú eliges al encender.
+
+## Antes
+
+1. Copia a otro lado los archivos que no quieras perder.
+2. Entra a [aka.ms/myrecoverykey](https://aka.ms/myrecoverykey) con tu cuenta de Microsoft y guarda la clave de BitLocker en el celular o en papel. No se la mandes a nadie.
+3. Conecta el cargador y déjalo puesto hasta el final.
+
+## 1. Descargar
+
+1. Baja la imagen de Onda desde el enlace del [README](README.md). Pide entrar a GitHub. No la descomprimas.
+2. Baja [PrepararOnda.exe](descargas/PrepararOnda.exe). Si el que tienes es de antes del 26 de diciembre, bórralo y usa este.
+
+## 2. Apagar Secure Boot
+
+Sin esto Onda abre igual, pero con gráficos básicos: lenta y sin juegos.
+
+1. Apaga la PC. Préndela y toca F2 muchas veces hasta que salga la pantalla de ASUS.
+2. Toca F7 para ver todas las opciones.
+3. Entra a **Security**, luego **Secure Boot**, y pon **Secure Boot Control** en **Disabled**.
+4. Toca F10 y confirma.
+5. Deja que Windows encienda una vez. Si pide la clave de BitLocker, escribe la que guardaste.
+
+## 3. Preparar
+
+1. Abre **PrepararOnda.exe** en Windows.
+2. Toca **Buscar** y elige la imagen que bajaste.
+3. Toca **No tengo USB**, mueve la barra para elegir cuánto espacio darle a Onda y marca la casilla.
+4. Toca **Preparar**. No apagues la PC mientras copia.
+5. Toca **Reiniciar en Onda**.
+
+## 4. Probar antes de instalar
+
+1. En el menú, elige **Probar o instalar Onda**.
+2. Abre **Revisar mi equipo** en el escritorio y mira que tengas gráfica, wifi, sonido y Bluetooth.
+3. Prueba el brillo, el volumen, las teclas Fn + flechas y la cámara.
+
+Hasta aquí no se ha instalado nada. Si algo grande falla, reinicia y vuelves a Windows.
+
+## 5. Instalar
+
+1. Abre **Instalar Onda** en el escritorio y avanza hasta **Particiones**.
+2. Elige **Reemplazar una partición**.
+3. En la barra de arriba toca el pedazo **gris**, el que dice **Espacio libre**. No toques el amarillo grande: ese es Windows.
+4. Mira la barra de abajo antes de seguir. Onda tiene que quedar en rojo justo donde estaba el gris, y el amarillo tiene que seguir igual. Si no se ve así, toca **Atrás**.
+5. No marques **Cifrar sistema**. Pon tu nombre y tu clave, y toca **Instalar**.
+6. Al terminar, reinicia.
+
+![Así se tiene que ver antes de tocar Siguiente](web/instalar/disco.jpg)
+
+Desde ahí, al encender sale un menú. Onda entra sola a los pocos segundos. Para Windows, baja con la flecha hasta **Windows** y toca Enter.
+
+![El menú al encender](web/instalar/menu.jpg)
+
+## Si algo sale mal
+
+| Qué pasa | Qué hacer |
+| --- | --- |
+| La pantalla queda negra al probar | Mantén apretado el botón de encendido, prende otra vez, abre Onda y elige **Onda con gráficos básicos** |
+| Ya instalada, no llega al escritorio | Apágala y préndela. Al tercer intento entra sola sin NVIDIA, y si no, con gráficos básicos |
+| No hay wifi | Onda prueba sola con el otro núcleo y te avisa. También está en **Bienvenida, Drivers y núcleo** |
+| El brillo no cambia | **Ajustes, Pantalla y sonido, El brillo no cambia** |
+| Quieres mandar lo que falla | **Revisar mi equipo, Ver código**. Léelo con la cámara del celular y copia el texto |
+
+## Sobre dormir la PC
+
+En este modelo se sabe que Linux a veces despierta con la pantalla negra. Por eso Onda viene con el sueño apagado: al cerrar la tapa se bloquea y apaga la pantalla. Cuando quieras probarlo, entra a **Ajustes, Batería** y toca **Probar**. Si no despierta, Onda lo recuerda y no lo vuelve a intentar.
+
+## Quitar Windows
+
+No lo hagas todavía. Cuando Onda lleve varios días andando bien, está en **Ajustes, General, Almacenamiento, Quedarme solo con Onda**.

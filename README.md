@@ -4,13 +4,14 @@ Sistema operativo de Tomás Torres para la PC, con la manera de usar de Windows 
 
 ![Escritorio de Onda](web/escritorio.jpg)
 
-**Versión actual: 0.17**
+**Versión actual: 0.18**
 
 ## Instalar en la PC
 
-1. Descarga la imagen: [onda-0.17-iso](https://github.com/tomastorres2009/Onda/actions/runs/51910728670/artifacts/17897587783) (7,09 GB). Pide entrar a GitHub y el enlace vence el 26 de marzo de 2027. No la descomprimas.
-2. Descarga [PrepararOnda.exe](descargas/PrepararOnda.exe) y ábrelo en Windows. Instala con USB o directo desde el disco, sin borrar Windows.
-3. Antes de empezar, guarda tus archivos importantes y ten a mano la clave de recuperación de BitLocker.
+**[Sigue la guía paso a paso](INSTALAR.md)**. Estas son las descargas:
+
+1. La imagen: [onda-0.18-iso](https://github.com/tomastorres2009/Onda/actions/runs/51939410464/artifacts/17908622792) (7,40 GB). Pide entrar a GitHub y el enlace vence el 26 de marzo de 2027. No la descomprimas.
+2. [PrepararOnda.exe](descargas/PrepararOnda.exe), para abrirlo en Windows. Instala con USB o directo desde el disco, sin borrar Windows.
 
 ## Celular
 
@@ -29,6 +30,6 @@ Sistema operativo de Tomás Torres para la PC, con la manera de usar de Windows 
 
 ## Armar la imagen
 
-En **Actions**, abre «Armar la ISO de Onda» y toca **Run workflow**. Tarda unos 45 minutos y queda guardada en esa misma corrida.
+En **Actions**, abre «Armar la ISO de Onda» y toca **Run workflow**. Tarda unos 55 minutos y queda guardada en esa misma corrida.
 
 Las claves con las que se firman la app y las actualizaciones no están en este repositorio.
