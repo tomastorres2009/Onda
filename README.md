@@ -15,7 +15,7 @@ Sistema operativo de Tomás Torres para la PC, con la manera de usar de Windows 
 
 ## Celular
 
-[onda-celular.apk](descargas/onda-celular.apk), versión 0.2.
+[onda-celular.apk](descargas/onda-celular.apk), versión 0.20. Se instala encima de la anterior sin perder nada. Desde **Mi PC** ves y manejas tu PC con Onda, y pasas archivos, leyendo el código que muestra la PC.
 
 ## Qué hay en cada carpeta
 
