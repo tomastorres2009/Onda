@@ -10,8 +10,8 @@ Hecha para el modelo FA506NFR, que solo tiene gráfica NVIDIA (RTX 2050). Window
 
 ## 1. Descargar
 
-1. Baja la imagen de Onda desde el enlace del [README](README.md). Pide entrar a GitHub. No la descomprimas.
-2. Baja [PrepararOnda.exe](descargas/PrepararOnda.exe). Si el que tienes es de antes del 26 de diciembre, bórralo y usa este.
+1. Baja la imagen [en 15 pedazos](DESCARGAR.md), desde la PC o desde el celular. Pide entrar a GitHub. No los descomprimas.
+2. Baja [PrepararOnda.exe](descargas/PrepararOnda.exe). Si ya tenías uno, bórralo y usa este: los de antes no juntan los pedazos.
 
 ## 2. Apagar Secure Boot
 
@@ -26,7 +26,7 @@ Sin esto Onda abre igual, pero con gráficos básicos: lenta y sin juegos.
 ## 3. Preparar
 
 1. Abre **PrepararOnda.exe** en Windows.
-2. Toca **Buscar** y elige la imagen que bajaste.
+2. Si no encontró sola la imagen, toca **Buscar** y elige cualquiera de los pedazos.
 3. Toca **No tengo USB**, mueve la barra para elegir cuánto espacio darle a Onda y marca la casilla.
 4. Toca **Preparar**. No apagues la PC mientras copia.
 5. Toca **Reiniciar en Onda**.

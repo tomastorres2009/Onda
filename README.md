@@ -10,7 +10,7 @@ Sistema operativo de Tomás Torres para la PC, con la manera de usar de Windows 
 
 **[Sigue la guía paso a paso](INSTALAR.md)**. Estas son las descargas:
 
-1. La imagen: [onda-0.20-iso](https://github.com/tomastorres2009/Onda/actions/runs/51974419933/artifacts/17921659155) (7,40 GB). Pide entrar a GitHub y el enlace vence el 26 de marzo de 2027. No la descomprimas.
+1. La imagen, [en 15 pedazos](DESCARGAR.md) de 493 MB. Es la forma que recomiendo: si el internet se corta, repites solo uno. También está [entera](https://github.com/tomastorres2009/Onda/actions/runs/51974419933/artifacts/17921659155) (7,40 GB), pero si se corta después de 10 minutos hay que empezar de cero. Las dos piden entrar a GitHub y vencen el 26 de marzo de 2027.
 2. [PrepararOnda.exe](descargas/PrepararOnda.exe), para abrirlo en Windows. Instala con USB o directo desde el disco, sin borrar Windows.
 
 ## Celular
