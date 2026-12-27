@@ -17,8 +17,9 @@ Hecha para el modelo FA506NFR, que solo tiene gráfica NVIDIA (RTX 2050). Window
 
 Sin esto Onda abre igual, pero con gráficos básicos: lenta y sin juegos.
 
-1. Apaga la PC. Préndela y toca F2 muchas veces hasta que salga la pantalla de ASUS.
-2. Toca F7 para ver todas las opciones.
+1. En Windows entra a **Inicio, Configuración, Sistema, Recuperación**. En **Inicio avanzado** toca **Reiniciar ahora**. Después elige **Solucionar problemas, Opciones avanzadas, Configuración de firmware UEFI, Reiniciar**. La PC entra sola a la pantalla de ASUS.
+   Con el teclado también se puede: apaga la PC, deja apretado F2 y, sin soltarlo, toca el botón de encendido.
+2. Toca F7 para ver todas las opciones. Si no hace nada, prueba **Fn + F7** o toca con el panel táctil **Advanced Mode** o **Advanced Settings**.
 3. Entra a **Security**, luego **Secure Boot**, y pon **Secure Boot Control** en **Disabled**.
 4. Toca F10 y confirma.
 5. Deja que Windows encienda una vez. Si pide la clave de BitLocker, escribe la que guardaste.
